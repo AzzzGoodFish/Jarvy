@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { IconButton } from "../ui";
 import { GB, short } from "./amounts";
 import { STATE } from "./BotEnvironment";
-import { allowsHostAccess, isComputeNode, isDualRole } from "./device-roles";
+import { isComputeNode } from "./device-roles";
 import { deviceState, deviceSystem } from "./DeviceDetail";
 import { machineAddress } from "./MachineDetail";
 
@@ -90,12 +90,12 @@ export function EnvironmentsSidebar({
     ? sandboxes.filter(item => matches(`${item.name} ${t("envs.sandboxOf", { name: item.name })} ${item.environment.computer?.computeNode?.name ?? ""}`)) : [];
   const shownCompute = (category === "all" || category === "compute")
     ? allDevices.filter(item => isComputeNode(item) && matches(`${item.name} ${deviceSystem(item)}`)) : [];
-  // In "all", show pure host devices under Remote Hosts (dual-role nodes appear under Compute Nodes with a dual-role sub).
-  // In "host", show every host-capable device (including dual-role) + SSH machines.
+  // In "all", show non-compute devices under Remote Hosts (compute nodes appear under Compute Nodes).
+  // In "host", show all devices (including compute nodes) + SSH machines.
   const shownHostDevices = category === "host"
-    ? allDevices.filter(item => allowsHostAccess(item) && matches(`${item.name} ${deviceSystem(item)}`))
+    ? allDevices.filter(item => matches(`${item.name} ${deviceSystem(item)}`))
     : category === "all"
-      ? allDevices.filter(item => allowsHostAccess(item) && !isComputeNode(item) && matches(`${item.name} ${deviceSystem(item)}`))
+      ? allDevices.filter(item => !isComputeNode(item) && matches(`${item.name} ${deviceSystem(item)}`))
       : [];
   const shownMachines = (category === "all" || category === "host")
     ? allMachines.filter(item => matches(`${item.name} ${machineAddress(item)}`)) : [];
@@ -181,7 +181,7 @@ export function EnvironmentsSidebar({
           const dotState = state === "online" ? "running" : state === "paused" ? "preparing" : "stopped";
           const picked: PickedEnv = { kind: "device", id: item.id };
           const dimmed = state === "offline";
-          const roleNote = isDualRole(item) ? t("devices.roleDualShort") : item.sandbox?.vm ? "Docker · KVM" : undefined;
+          const roleNote = item.sandbox?.vm ? "Docker · KVM" : undefined;
           const activeTotal = (item.sandbox?.activeContainers ?? 0) + (item.sandbox?.activeVms ?? 0);
           const cap = state === "online" && item.sandbox && (item.sandbox.docker || item.sandbox.vm)
             ? `${activeTotal}/${item.sandbox.maxContainers} · ${item.sandbox.cpus}C/${short(item.sandbox.memory / GB, 0)}G`

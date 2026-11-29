@@ -1,5 +1,4 @@
-import { createReadStream, existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { createReadStream, existsSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { randomBytes } from "node:crypto";
@@ -14,7 +13,7 @@ import type { EnvironmentFs } from "../../shared/env-files.js";
 import type { PtyHandle, PtyOpenOptions, PtyShell } from "../../shared/terminal.js";
 import type { Device, DeviceShell } from "../../../contract/environment.js";
 import { fromWindows, toWindows, windowsLike } from "./device-paths.js";
-import { DevicePairingStore, resolveAgentBinary } from "./device-pairing.js";
+import { DevicePairingStore, resolveAgentBinary, resolveNodeBundle } from "./device-pairing.js";
 
 const SHELLS: DeviceShell[] = ["bash", "powershell"];
 
@@ -110,14 +109,9 @@ export class Devices {
     return { open: () => createReadStream(daemon.path), sha256: daemon.sha256, size: daemon.size };
   }
   online(id: string): boolean { return this.links.online(id) && !this.links.paused(id); }
-  /** True unless the client explicitly connected with `--sandbox-only` to disable direct host access (A109). */
-  allowsHost(record: EnvironmentRecord): boolean {
-    return !(record.spec.capabilities ?? "").split(",").includes("sandbox-only");
-  }
   /** Verifies that a connected computer is online and not paused (A104). */
   verifyOnline(id: string): void {
-    const record = this.need(id);
-    if (!this.allowsHost(record)) throw new ChatError(403, `${record.name} is a sandbox-only compute node and does not expose direct host access`);
+    this.need(id);
     if (!this.online(id)) throw new ChatError(409, this.offline(id), "device_offline");
   }
   /** Opens a dedicated file-browser `EnvironmentFs` on a connected computer (A104). */
@@ -131,7 +125,6 @@ export class Devices {
   }
   /** Opens an interactive PTY on a connected computer (A103): pi-env PTY on Linux/macOS, ConPTY on Windows. */
   async openPty(record: EnvironmentRecord, options: PtyOpenOptions): Promise<{ pty: PtyHandle; cwd: string; shell?: PtyShell }> {
-    if (!this.allowsHost(record)) throw new ChatError(403, `${record.name} is a sandbox-only compute node and does not expose direct host access`);
     if (!this.online(record.id)) throw new ChatError(409, this.offline(record.id), "device_offline");
     const platform = record.spec.platform ?? "";
     const windows = platform === "win32";
@@ -175,10 +168,9 @@ export class Devices {
       text => console.error(`[device-pty ${record.name}] ${text.trim()}`));
     return { pty, cwd, ...(resolvedShell ? { shell: resolvedShell } : {}) };
   }
-  /** The command-line client (A96), built beside Jarvy's own server bundle; null when running from the sources. */
-  connector(): Buffer | null {
-    const path = fileURLToPath(new URL("./connector.mjs", import.meta.url));
-    return existsSync(path) ? readFileSync(path) : null;
+  /** The bundled standalone `jarvy-node.mjs` CLI served by Jarvy (A115); null when not built yet. */
+  nodeBundle() {
+    return resolveNodeBundle();
   }
 
   /** The computer as a Bot's environment. On Windows, paths are shown as Git Bash writes them (`/c/Users/…`) and turned

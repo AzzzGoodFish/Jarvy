@@ -111,10 +111,8 @@ export interface ConnectorOptions {
   /** Where downloaded daemons are kept. */
   cache: string;
   client: string; capabilities?: string[];
-  /** Optional compute-node Docker sandbox provider (`jarvy client --sandbox`, A108). */
+  /** Optional compute-node Docker/KVM sandbox provider (`jarvy-node`, A108, A115). */
   sandboxHost?: SandboxHost;
-  /** When true (`--sandbox-only`), disables direct host file/shell/PTY access so this node acts strictly as an isolated sandbox compute provider (A109). */
-  disableHost?: boolean;
   onStatus?(status: Status): void;
   onServerVersion?(version?: string): void;
   log?(text: string): void;
@@ -183,8 +181,8 @@ export class Connector {
       this.wait = 1000;
       const capabilities = [...new Set([
         ...(this.options.capabilities ?? []),
-        ...(!this.options.disableHost ? ["host"] : ["sandbox-only"]),
-        ...(!this.options.disableHost && process.platform === "win32" ? ["pty"] : []),
+        "host",
+        ...(process.platform === "win32" ? ["pty"] : []),
         ...(sandboxInfo?.docker || sandboxInfo?.vm ? ["sandbox"] : []),
         ...(sandboxInfo?.vm ? ["vm"] : []),
       ])];
@@ -236,7 +234,6 @@ export class Connector {
   /** Runs the daemon for one channel (on the host, inside a remote Docker container, or inside a remote KVM VM via SSH). */
   private run(program: string, ch: number, args: string[], bot: string, container?: string, sandboxKind: "container" | "vm" = "container"): void {
     if (this.paused) { this.send({ t: "exit", ch, code: null, error: "paused" }); return; }
-    if (!container && this.options.disableHost) { this.send({ t: "exit", ch, code: null, error: "host_disabled" }); return; }
     if (container && !this.options.sandboxHost) { this.send({ t: "exit", ch, code: null, error: "sandbox_disabled" }); return; }
     let child: ChildProcess;
     try {
@@ -301,7 +298,6 @@ export class Connector {
   /** Opens an interactive ConPTY shell on Windows (A103), piped directly over its WebSocket channel. */
   private async runPty(message: Extract<JarvyToDevice, { t: "pty_open" }>): Promise<void> {
     if (this.paused) { this.send({ t: "exit", ch: message.ch, code: null, error: "paused" }); return; }
-    if (this.options.disableHost) { this.send({ t: "exit", ch: message.ch, code: null, error: "host_disabled" }); return; }
     if (process.platform !== "win32") { this.send({ t: "exit", ch: message.ch, code: null, error: "unsupported" }); return; }
     const shells = findShells();
     const argv = message.argv?.length ? message.argv : shells.powershell ? [shells.powershell, "-NoLogo"] : shells.bash ? [shells.bash, "--login", "-i"] : ["cmd.exe"];

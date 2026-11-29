@@ -5,8 +5,9 @@ export const DEVICE_PROTOCOL = 1;
 export const DEVICE_PATH = "/api/devices/connect";
 /** Where the client gets the pi-env daemon for its system, with the same token. */
 export const DEVICE_DAEMON_PATH = "/api/devices/daemon";
-/** Where the command-line client is served, one file, for Node 22 or later. */
-export const DEVICE_CONNECTOR_PATH = "/api/devices/connector.mjs";
+/** Where the standalone `jarvy-node` compute-node bundle and installer are served (Node 22+, A115). */
+export const DEVICE_NODE_PATH = "/api/devices/node.mjs";
+export const DEVICE_INSTALL_NODE_SH_PATH = "/api/devices/install-node.sh";
 /** Native zero-Node `jarvy-agent` binary download, enrollment, and installer endpoints (A111). */
 export const DEVICE_AGENT_PATH = "/api/devices/agent";
 export const DEVICE_ENROLL_PATH = "/api/devices/enroll";

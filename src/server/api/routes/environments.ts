@@ -8,7 +8,7 @@ import { clientIp, IpRateLimiter, isEncryptedRequest } from "../middleware/rate-
 import { sessionCookieName } from "./account.js";
 import { messageView } from "../views/chat.js";
 import type { HostKeys } from "../../../contract/environment.js";
-import { renderInstallPs1, renderInstallSh } from "../../service/bot/device-pairing.js";
+import { renderInstallNodeSh, renderInstallPs1, renderInstallSh } from "../../service/bot/device-pairing.js";
 
 /** The Environments page: the owner's SSH machines (A57, A59) and the computers the desktop client connected (A96). A password goes in once, to install Jarvy's key,
  * and is kept (sealed) only for a machine that refuses keys; private keys and passwords never come back out. */
@@ -146,13 +146,29 @@ export function deviceDaemonRoute(bots: ApiServices["bots"], account: ApiService
     return new Response(Readable.toWeb(Readable.from(open())) as ReadableStream, { headers: { "Content-Type": "application/octet-stream",
       "Content-Length": String(size), "X-Daemon-Sha256": sha256, ETag: `"${sha256}"`, "Cache-Control": "no-store" } });
   });
-  /** The command-line client, for a computer to connect itself with `node connector.mjs <address>` (gated in A112). */
-  routes.get("/devices/connector.mjs", c => {
+  /** Standalone zero-dependency `jarvy-node` bundle with SHA-256 + ETag for idle self-updates (A115). */
+  routes.get("/devices/node.mjs", c => {
     const ip = checkLimit(c, downloadLimiter);
     assertDeviceDownloadAccess(c, bots, account, ip, trustProxy);
-    const script = bots.devices.connector();
-    if (!script) throw new HTTPException(404, { message: "The connector is built with npm run build" });
-    return c.body(new Uint8Array(script), 200, { "Content-Type": "text/javascript; charset=utf-8", "Content-Disposition": 'attachment; filename="connector.mjs"', "Cache-Control": "no-store" });
+    const bundle = bots.devices.nodeBundle();
+    if (!bundle) throw new HTTPException(404, { message: "jarvy-node bundle is built with npm run build" });
+    const metaHeaders = {
+      "X-Node-Sha256": bundle.sha256,
+      "X-Node-Version": bundle.version,
+      ETag: `"${bundle.sha256}"`,
+      "Cache-Control": "no-store",
+    };
+    if (c.req.header("if-none-match") === `"${bundle.sha256}"`) {
+      return new Response(null, { status: 304, headers: metaHeaders });
+    }
+    return new Response(Readable.toWeb(Readable.from(bundle.open())) as ReadableStream, {
+      headers: {
+        "Content-Type": "text/javascript; charset=utf-8",
+        "Content-Length": String(bundle.size),
+        "Content-Disposition": 'attachment; filename="jarvy-node.mjs"',
+        ...metaHeaders,
+      },
+    });
   });
   /** Redeems a short-lived single-use pairing token to enroll a remote computer without owner password (A111). */
   routes.post("/devices/enroll", jsonBody, async c => {
@@ -190,11 +206,16 @@ export function deviceDaemonRoute(bots: ApiServices["bots"], account: ApiService
       },
     });
   });
-  /** One-line installer scripts for Linux/macOS (`install.sh`) and Windows (`install.ps1`) (A111, gated in A112). */
+  /** One-line installer scripts for `jarvy-agent` (`install.sh` / `install.ps1`) and `jarvy-node` (`install-node.sh`) (A111, A115). */
   routes.get("/devices/install.sh", c => {
     const ip = checkLimit(c, downloadLimiter);
     assertDeviceDownloadAccess(c, bots, account, ip, trustProxy);
     return c.body(renderInstallSh(), 200, { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-store" });
+  });
+  routes.get("/devices/install-node.sh", c => {
+    const ip = checkLimit(c, downloadLimiter);
+    assertDeviceDownloadAccess(c, bots, account, ip, trustProxy);
+    return c.body(renderInstallNodeSh(), 200, { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-store" });
   });
   routes.get("/devices/install.ps1", c => {
     const ip = checkLimit(c, downloadLimiter);

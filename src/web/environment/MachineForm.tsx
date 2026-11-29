@@ -31,6 +31,7 @@ export function MachineForm({ onCancel, onSaved }: { onCancel: () => void; onSav
   const where = address.user && address.host ? `${address.user}@${address.host}` : "";
   return <form className="jv-panel jv-machine-form" autoComplete="off" onSubmit={submit} aria-label={t("machines.add")} aria-busy={busy || undefined}>
     {!hostKeys ? <div className="jv-machine-fields">
+      <p className="jv-hint jv-machine-wide">{t("machines.networkHint")}</p>
       <div className="jv-machine-address">
         <label className="jv-field jv-machine-host"><span>{t("machines.host")}</span>
           <Input required autoFocus maxLength={253} spellCheck={false} placeholder={t("machines.hostPlaceholder")} value={host} onChange={event => setHost(event.target.value)}/></label>

@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import {
   defineDomain, domainIp, domainXml, execCmd, randomMac, shutdownDomain, startDomain, undefineDomain,
   volBackingPath, volClone, volDelete, volExists, volList, volPath, volUploadFile, type VmNetwork,
-} from "./libvirt.js";
+} from "../../../common/libvirt.js";
 import { execSsh, generateKey, type SshAccess } from "./ssh.js";
 
 /** Official Ubuntu 24.04 LTS cloud image; overridable via `JARVY_VM_IMAGE_URL` for local mirrors. */

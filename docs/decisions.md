@@ -1100,3 +1100,16 @@ A flat sequential `app.close()` without phase isolation or deadlines allows any 
 Why: separating graceful business drain from mandatory persistence/lock release guarantees sub-3-second clean restarts (zero 60 s cloud lease wait) and eliminates half-dead "port closed, process hung" failure modes under both `systemctl restart` and in-app self-updates.
 
 Consequences: no database schema change and no new dependencies; shutdown logs emit per-phase timings and explicit timeout diagnostics when a subsystem fails to stop within its budget.
+
+## A115 Standalone `jarvy-node` CLI, unified node role, and streamlined Add-Environment UX
+
+Bundling the compute-node CLI inside `@goodfish/jarvy` forced every compute node to install heavy server dependencies (`sharp`, `hono`, Pi packages, frontend assets), while `--sandbox-only` duplicated access-control policy already enforced by per-Bot environment grants (`environment_grants`).
+
+- **Shared pure-Node primitives & boundary rules (`src/common/daemon.ts`, `src/common/libvirt.ts`, `scripts/check-boundaries.mjs`)**: extracts daemon lifecycle and libvirt helpers into `src/common/` (Node stdlib + `src/contract` only) and enforces strict isolation: `src/connect/` never imports `src/server/`, and `src/server/` never imports `src/connect/`.
+- **Zero-dependency standalone `jarvy-node` package (`packages/jarvy-node/`, `src/connect/node-cli.ts`, `scripts/bundle-server.mjs`)**: bundles `src/connect/node-cli.ts` with `ws` inlined into a single ~150 KB ESM executable published as `@goodfish/jarvy-node` (`dependencies: {}`) and simultaneously served by the Jarvy server at `GET /api/devices/node.mjs` + `GET /api/devices/install-node.sh` (gated by A112 download auth with pinned Root CA verification and `X-Pairing-Token` headers). Adds zero-password `jarvy-node join`, `on`/`off`, `logs`, and dual-mode idle auto-update (npm or atomic standalone bundle replacement). Removes `jarvy client` from `src/server/cli.ts` with a direct migration error.
+- **Unified compute-node role (supersedes `--sandbox-only` in A109)**: removes `--sandbox-only`, `disableHost`, and `allowsHost` across client, server, and UI. Every `jarvy-node` hosts Docker/KVM sandboxes for the compute pool and is available as a grant-gated host environment without requiring role flags.
+- **Streamlined Add-Environment UI (`web/environment/DeviceConnect.tsx`, `DeviceDetail.tsx`, `MachineForm.tsx`)**: Compute node uses one-time pairing token generation for `jarvy-node` (one-line `install-node.sh` + `npm` CLI); Desktop / Host keeps `jarvy-agent` one-line join plus a Desktop App pointer and drops the legacy `connector.mjs` / `jarvy client` section; SSH adds a concise outbound firewall/security-group prerequisite hint.
+
+Why: separating the server and compute-node CLIs makes compute-node installs near-instant with zero native dependencies, unifies onboarding around single-use pairing tokens across both `jarvy-node` and `jarvy-agent`, and relies on a single authorization mechanism (per-Bot grants) instead of overlapping host-access flags.
+
+Consequences: no database schema change and no new dependencies; existing `jarvy client` deployments migrate to `jarvy-node` (`~/.config/jarvy-node` or `--config-dir ~/.config/jarvy-client`).

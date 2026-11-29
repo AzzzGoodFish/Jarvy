@@ -9,20 +9,15 @@ import { isLoopbackHost, lanAddresses } from "./infra/tls/certificates.js";
 import { Application } from "./application.js";
 import {
   daemonLogPath, removePidFile, runningDaemon, signalDaemonReady, startDaemon, stopDaemon, writePidFile,
-} from "./daemon.js";
-import {
-  defaultClientConfigDir, ensureClientPaired, loadClientConfig, pairClient, removeClientConfig, runClientForeground,
-} from "../connect/client-cli.js";
+} from "../common/daemon.js";
 import { initializeAccount, runResetPassword, runUnlockLogin } from "./cli-account.js";
 import { loadServerCloud, runServerBackup, runServerRestore } from "./cli-cloud.js";
-import { respawnServerAfterShutdown, runClientUpdate, runServerUpdate } from "./cli-update.js";
+import { respawnServerAfterShutdown, runServerUpdate } from "./cli-update.js";
 import { createServerShutdown } from "./shutdown.js";
 import { cloudConfigPath } from "./infra/cloud/config.js";
 
 const SERVER_PID = "jarvy.pid";
 const SERVER_LOG = "jarvy.log";
-const CLIENT_PID = "client.pid";
-const CLIENT_LOG = "client.log";
 
 function option(args: string[], flag: string, fallback: string): string {
   const prefix = `${flag}=`;
@@ -42,19 +37,6 @@ function optionalOption(args: string[], flag: string): string | undefined {
   if (index === -1) return undefined;
   if (!args[index + 1] || args[index + 1]!.startsWith("--")) throw new Error(`${flag} needs a value`);
   return args[index + 1]!;
-}
-
-function positional(args: string[], flagsWithValues: readonly string[]): string | undefined {
-  const valued = new Set(flagsWithValues);
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg.startsWith("--")) {
-      if (!arg.includes("=") && valued.has(arg)) i++;
-      continue;
-    }
-    return arg;
-  }
-  return undefined;
 }
 
 /** Beyond this machine Jarvy serves HTTPS with its own certificate (A51); plain HTTP from other machines only when the
@@ -91,7 +73,7 @@ function listenOptions(args: string[]) {
 
 function printRootHelp(): void {
   console.log([
-    "Usage: jarvy <server|client> <command> [options]",
+    "Usage: jarvy server <command> [options]",
     "",
     "Server commands (control plane):",
     "  jarvy server init    [--data-dir <path>] [--storage <s3://...>]  Set up the owner account",
@@ -109,19 +91,8 @@ function printRootHelp(): void {
     "  jarvy server unlock-login [--data-dir <path>]                    Clear active login brute-force lockouts",
     "  jarvy server update  [--data-dir <path>] [--check]               Check for or install the latest Jarvy release",
     "",
-    "Client commands (remote device / compute node):",
-    "  jarvy client login   <server-url> [--name <name>] [--config-dir <path>]",
-    "                                                                   Pair this machine with a Jarvy server",
-    "  jarvy client start   [server-url] [--name <name>] [--config-dir <path>]",
-    "                                                                   Start the client in the background",
-    "  jarvy client stop    [--config-dir <path>]                       Stop the background client",
-    "  jarvy client run     [server-url] [--name <name>] [--config-dir <path>]",
-    "                                                                   Run the client in the foreground",
-    "  jarvy client status  [--config-dir <path>]                       Show client status",
-    "  jarvy client logout  [--config-dir <path>]                       Stop client and remove saved pairing",
-    "  jarvy client update  [--config-dir <path>] [--check]             Check for or install the latest client release",
-    "",
-    "Run `jarvy server --help` or `jarvy client --help` for details.",
+    "Compute nodes use the standalone `jarvy-node` CLI (@goodfish/jarvy-node); remote hosts use `jarvy-agent`.",
+    "Run `jarvy server --help` for server details.",
   ].join("\n"));
 }
 
@@ -306,130 +277,6 @@ async function handleServer(args: string[]): Promise<void> {
   }
 }
 
-async function handleClient(args: string[]): Promise<void> {
-  const action = args[0];
-  const rest = args.slice(1);
-  if (!action || action === "help" || action === "--help" || action === "-h" || rest.includes("--help") || rest.includes("-h")) {
-    console.log([
-      "Usage: jarvy client <login|start|stop|run|status|logout> [options]",
-      "  login   <server-url>  pair this machine with a Jarvy server (trust cert, sign in, save token)",
-      "  start   [server-url]  start the client node in the background (logs to <config-dir>/client.log)",
-      "  stop                  stop the background client node",
-      "  run     [server-url]  run the client node in the foreground (Ctrl+C stops)",
-      "  status                show client node status and paired server",
-      "  logout                stop the client node and remove local pairing credentials",
-      "Options:",
-      "  --name <name>             display name for this machine (default: hostname)",
-      "  --config-dir <path>       client config directory (default: ~/.config/jarvy-client or $JARVY_CLIENT_DIR)",
-      "  --sandbox                 expose this machine's Docker engine as a remote sandbox compute node (also allows host access)",
-      "  --sandbox-only            pure compute node mode: expose Docker sandboxes ONLY, disabling direct host access",
-      "  --sandbox-image <image>   default Docker image for remote sandboxes (default: jarvy-computer or ubuntu:24.04)",
-      "  --max-sandboxes <n>       maximum concurrent running sandboxes on this node (default: 8)",
-      "  --idle-pause-min <min>    warm-pause idle sandboxes after N minutes (default: 30)",
-      "  --idle-reclaim-min <min>  reclaim paused sandboxes after N minutes (default: 1440)",
-      "  --reset                   ignore existing pairing and pair again",
-    ].join("\n"));
-    return;
-  }
-  if (!["login", "start", "stop", "run", "status", "logout", "update"].includes(action)) throw new Error(`Unknown client command: ${action}`);
-  const dir = option(rest, "--config-dir", defaultClientConfigDir());
-  if (action === "update") return runClientUpdate(dir, rest, CLIENT_PID);
-  const name = optionalOption(rest, "--name");
-  const reset = rest.includes("--reset");
-  const noAutoUpdate = rest.includes("--no-auto-update");
-  const sandboxOnly = rest.includes("--sandbox-only");
-  const sandboxEnabled = rest.includes("--sandbox") || sandboxOnly;
-  const sandboxImage = optionalOption(rest, "--sandbox-image");
-  const maxSandboxes = optionalOption(rest, "--max-sandboxes");
-  const idlePauseMin = optionalOption(rest, "--idle-pause-min");
-  const idleReclaimMin = optionalOption(rest, "--idle-reclaim-min");
-  const serverArg = positional(rest, ["--config-dir", "--name", "--sandbox-image", "--max-sandboxes", "--idle-pause-min", "--idle-reclaim-min"]);
-  const configFlag = dir === defaultClientConfigDir() ? "" : ` --config-dir ${dir}`;
-
-  if (action === "login") {
-    if (!serverArg) throw new Error("Usage: jarvy client login <server-url> [--name <name>] [--config-dir <path>]");
-    await pairClient(dir, serverArg, name);
-    return;
-  }
-
-  if (action === "status") {
-    const running = runningDaemon(dir, CLIENT_PID);
-    const saved = await loadClientConfig(dir);
-    if (!running) {
-      console.log(saved
-        ? `Jarvy client is not running (paired as "${saved.name}" → ${saved.server}, config: ${resolve(dir)}).`
-        : `Jarvy client is not running (not paired, config: ${resolve(dir)}).`);
-      return;
-    }
-    console.log(`Jarvy client is running as "${running.name ?? saved?.name ?? "unknown"}" → ${running.url} (pid ${running.pid}).\nConfig: ${resolve(dir)}\nLog: ${daemonLogPath(dir, CLIENT_LOG)}`);
-    return;
-  }
-
-  if (action === "stop") {
-    const result = await stopDaemon(dir, CLIENT_PID);
-    if (result === "not_running") console.log("Jarvy client is not running.");
-    else if (result === "stopped") console.log("Jarvy client stopped.");
-    else { console.error(`Jarvy client is still shutting down; check ${daemonLogPath(dir, CLIENT_LOG)}`); process.exitCode = 1; }
-    return;
-  }
-
-  if (action === "logout") {
-    const stopped = await stopDaemon(dir, CLIENT_PID);
-    if (stopped === "still_running") throw new Error(`Jarvy client is still shutting down; check ${daemonLogPath(dir, CLIENT_LOG)}`);
-    const removed = await removeClientConfig(dir);
-    console.log(removed
-      ? "Logged out and removed local pairing credentials. You can also unpair this machine in Jarvy's Environments page."
-      : "No local pairing credentials found.");
-    return;
-  }
-
-  if (action === "start") {
-    const running = runningDaemon(dir, CLIENT_PID);
-    const stopCommand = `jarvy client stop${configFlag}`;
-    if (running) {
-      console.log(`Jarvy client is already running as "${running.name ?? "device"}" → ${running.url} (pid ${running.pid}). Stop it with: ${stopCommand}`);
-      return;
-    }
-    await ensureClientPaired(dir, { server: serverArg, name, reset });
-    const childArgs = ["client", "run", "--config-dir", dir];
-    if (sandboxOnly) childArgs.push("--sandbox-only");
-    else if (sandboxEnabled) childArgs.push("--sandbox");
-    if (sandboxImage) childArgs.push("--sandbox-image", sandboxImage);
-    if (maxSandboxes) childArgs.push("--max-sandboxes", maxSandboxes);
-    if (idlePauseMin) childArgs.push("--idle-pause-min", idlePauseMin);
-    if (idleReclaimMin) childArgs.push("--idle-reclaim-min", idleReclaimMin);
-    if (noAutoUpdate) childArgs.push("--no-auto-update");
-    const started = await startDaemon(process.argv[1]!, childArgs, {
-      dir, pidFile: CLIENT_PID, logFile: CLIENT_LOG, label: "Jarvy client",
-    });
-    const modeTag = sandboxOnly ? " [sandbox-only compute]" : sandboxEnabled ? " [sandbox compute]" : "";
-    console.log(`Jarvy client running in background as "${started.name ?? "device"}" → ${started.url} (pid ${started.pid})${modeTag}`);
-    console.log(`Log: ${daemonLogPath(dir, CLIENT_LOG)}\nStop with: ${stopCommand}`);
-    return;
-  }
-
-  const saved = await ensureClientPaired(dir, { server: serverArg, name, reset });
-  writePidFile(dir, CLIENT_PID, { url: saved.server, name: saved.name });
-  console.log(`Jarvy client connecting as "${saved.name}" → ${saved.server} (pid ${process.pid})`);
-  await runClientForeground({
-    dir,
-    saved,
-    autoUpdate: !noAutoUpdate,
-    ...(sandboxEnabled ? {
-      sandbox: {
-        enabled: true,
-        sandboxOnly,
-        ...(sandboxImage ? { image: sandboxImage } : {}),
-        ...(maxSandboxes ? { maxContainers: Number(maxSandboxes) } : {}),
-        ...(idlePauseMin ? { idlePauseMs: Number(idlePauseMin) * 60_000 } : {}),
-        ...(idleReclaimMin ? { idleReclaimMs: Number(idleReclaimMin) * 60_000 } : {}),
-      },
-    } : {}),
-    onReady: meta => signalDaemonReady(meta),
-    onStop: () => removePidFile(dir, CLIENT_PID),
-  });
-}
-
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const role = args[0];
@@ -438,8 +285,10 @@ async function main(): Promise<void> {
     return;
   }
   if (role === "server") return handleServer(args.slice(1));
-  if (role === "client") return handleClient(args.slice(1));
-  throw new Error(`Unknown command: ${role}. Expected "server" or "client" (run \`jarvy --help\`).`);
+  if (role === "client") {
+    throw new Error('"jarvy client" has moved to the standalone "jarvy-node" CLI. Install with: npm install -g @goodfish/jarvy-node (or use Environments → Add → Compute node).');
+  }
+  throw new Error(`Unknown command: ${role}. Expected "server" (run \`jarvy --help\`).`);
 }
 
 main().catch(error => {

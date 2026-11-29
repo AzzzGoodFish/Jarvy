@@ -5,7 +5,7 @@ import { Button } from "../components/ui/button";
 import { t } from "../i18n";
 import { GB, short } from "./amounts";
 import { STATE } from "./BotEnvironment";
-import { allowsHostAccess, isComputeNode, isDualRole, isSandboxOnly } from "./device-roles";
+import { isComputeNode } from "./device-roles";
 import { deviceState, deviceSystem } from "./DeviceDetail";
 import { EnvFaces, shellShortLabel } from "./EnvironmentsSidebar";
 import { machineAddress } from "./MachineDetail";
@@ -37,12 +37,11 @@ export function EnvironmentHero({
   if (device) {
     const state = deviceState(device);
     const compute = isComputeNode(device);
-    const sandboxOnly = isSandboxOnly(device);
     pillTone = state === "online" ? "ok" : state === "paused" ? "warn" : "muted";
     pillLabel = t(`devices.${state}`);
-    roleBadge = sandboxOnly ? t("devices.roleComputeOnly") : isDualRole(device) ? t("devices.roleDual") : compute ? t("devices.roleComputeOnly") : t("devices.roleHost");
+    roleBadge = compute ? t("devices.roleCompute") : t("devices.roleHost");
     summary = deviceSystem(device) || t("devices.kindDevice");
-    showHostActions = allowsHostAccess(device);
+    showHostActions = true;
     disabledTerminal = state !== "online";
     disabledFiles = state !== "online";
     if (device.sandbox) {
