@@ -4,8 +4,10 @@ import { contextBridge, ipcRenderer } from "electron";
  * no other page, with no Node and nothing of the computer. */
 const trusted = ipcRenderer.sendSync("jarvy:origin") as string | null;
 if (trusted && window.location.origin === trusted) {
+  const remoteOrigin = ipcRenderer.sendSync("jarvy:server-origin") as string | null;
   contextBridge.exposeInMainWorld("jarvyDesktop", {
     version: ipcRenderer.sendSync("jarvy:version") as string,
+    ...(remoteOrigin ? { serverOrigin: remoteOrigin } : {}),
     frameless: ipcRenderer.sendSync("jarvy:frameless") as boolean,
     notify: (notice: { title: string; body: string; chatId: string }) => ipcRenderer.send("jarvy:notify", {
       title: String(notice?.title ?? "").slice(0, 200), body: String(notice?.body ?? "").slice(0, 500), chatId: String(notice?.chatId ?? "").slice(0, 80) }),

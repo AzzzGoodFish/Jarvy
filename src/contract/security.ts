@@ -37,6 +37,7 @@ export interface SecurityStatus {
   sessions: ActiveSessionInfo[];
   tlsOnly: boolean;
   noWeb: boolean;
+  apiGate: boolean;
   localWebPort: number | null;
   trustProxy: boolean;
   recentEvents: SecurityAuditEvent[];

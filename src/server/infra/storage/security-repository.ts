@@ -15,6 +15,7 @@ const MAX_NOISY_EVENTS = 200;
 const NOISY_EVENT_KINDS = [
   "rate_limited",
   "download_denied",
+  "gate_denied",
   "ws_auth_failed",
   "ws_rate_limited",
   "ws_auth_blocked",

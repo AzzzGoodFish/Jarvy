@@ -5,6 +5,9 @@ import { t } from "./i18n";
 /** The desktop client's calls (A96), when the page runs inside it; undefined in a browser. */
 export const desktop = (): JarvyDesktop | undefined => (window as unknown as { jarvyDesktop?: JarvyDesktop }).jarvyDesktop;
 
+/** Real remote Jarvy server origin (handles Desktop local UI bridge where `window.location.origin` is 127.0.0.1). */
+export const serverOrigin = (): string => desktop()?.serverOrigin || window.location.origin;
+
 /** A new message for you, as a system notification from the desktop client: a DM, or an @ of you, from someone else,
  * while the window isn't in front. The browser shows these through the tab's count only. */
 export function notifyDesktop(message: ChatMessage, chat: Chat, me: string, members: readonly Member[]): void {

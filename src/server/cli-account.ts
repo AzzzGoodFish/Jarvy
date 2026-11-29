@@ -2,6 +2,7 @@ import { createInterface } from "node:readline/promises";
 import { Application } from "./application.js";
 import { runningDaemon } from "../common/daemon.js";
 import type { Store } from "./infra/storage/store.js";
+import { loadOrCreateApiGateKey, rotateApiGateKey } from "./service/account/gate.js";
 
 /** Interactive account setup and emergency CLI credential recovery commands (A115). */
 
@@ -75,4 +76,10 @@ export async function runUnlockLogin(dir: string, pidFile: string, dataFlag: str
   } finally {
     await app.close();
   }
+}
+
+export function runGateKey(dir: string, rotate: boolean): void {
+  const res = rotate ? rotateApiGateKey(dir) : loadOrCreateApiGateKey(dir);
+  console.log(`Stealth API gate key (${res.path}):\n${res.key}`);
+  if (rotate) console.log("Restart Jarvy server and update your Desktop client gate key for the new key to take effect.");
 }

@@ -1,15 +1,17 @@
 import { app, safeStorage } from "electron";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-/** What the client keeps (A96), in its own folder: which Jarvy, the root certificate it accepted, and the computer's
- * token, encrypted by the system (DPAPI on Windows, the keyring elsewhere). */
+/** What the client keeps (A96/A117), in its own folder: which Jarvy, the root certificate it accepted,
+ * optional Stealth API Gate key, and the computer's token, encrypted by the OS keyring (`safeStorage`). */
 export interface Config {
   server: string;
-  /** Jarvy's root certificate (PEM), accepted by its fingerprint; null for plain HTTP. */
+  /** Jarvy's root certificate (PEM), accepted by its fingerprint; null uses system CA verification. */
   ca: string | null;
+  /** Optional Stealth API Gate key (`--api-gate`), sealed with `safeStorage`. */
+  gateKey?: string;
   /** The computer's token, sealed with `safeStorage`. */
   token?: string;
   /** The computer's registered device environment id on Jarvy (A106). */
@@ -19,6 +21,7 @@ export interface Config {
 }
 
 const file = () => join(app.getPath("userData"), "config.json");
+let warnedPlaintext = false;
 
 export async function load(): Promise<Config | null> {
   let text: string;
@@ -26,12 +29,28 @@ export async function load(): Promise<Config | null> {
   // A config without an address: the person chose to change it (the first-run page asks again).
   try { const config = JSON.parse(text) as Config; return config.server ? config : null; } catch { return null; }
 }
+
 export async function save(config: Config): Promise<void> {
-  await mkdir(dirname(file()), { recursive: true });
-  await writeFile(`${file()}.part`, JSON.stringify(config, null, 2), { mode: 0o600 });
-  await rename(`${file()}.part`, file());
+  const dir = dirname(file());
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await chmod(dir, 0o700).catch(() => {});
+  const part = `${file()}.part`;
+  await writeFile(part, JSON.stringify(config, null, 2), { mode: 0o600 });
+  await chmod(part, 0o600).catch(() => {});
+  await rename(part, file());
 }
-export const seal = (token: string) => safeStorage.isEncryptionAvailable() ? `v1:${safeStorage.encryptString(token).toString("base64")}` : `plain:${token}`;
+
+export const seal = (secret: string) => {
+  if (safeStorage.isEncryptionAvailable()) {
+    return `v1:${safeStorage.encryptString(secret).toString("base64")}`;
+  }
+  if (!warnedPlaintext) {
+    warnedPlaintext = true;
+    console.warn("[desktop] OS secure storage (safeStorage) unavailable; credentials stored in 0600 config.json");
+  }
+  return `plain:${secret}`;
+};
+
 export function unseal(sealed: string | undefined): string | null {
   if (!sealed) return null;
   if (sealed.startsWith("plain:")) return sealed.slice(6);
