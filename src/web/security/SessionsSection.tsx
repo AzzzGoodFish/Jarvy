@@ -125,6 +125,10 @@ export function SessionsSection({ status, busy, onRefresh, onNotice, onError }: 
           <span>{t("security.noWeb")}</span>
           <code>{t(status.noWeb ? "security.enabled" : "security.disabled")}</code>
         </div>
+        <div className="jv-list-row jv-static-row jv-env-fact">
+          <span>{t("security.apiGate")}</span>
+          <code>{t(status.apiGate ? "security.enabled" : "security.disabled")}</code>
+        </div>
         {status.localWebPort !== null && <div className="jv-list-row jv-static-row jv-env-fact">
           <span>{t("security.localWebPort")}</span>
           <code>127.0.0.1:{status.localWebPort}</code>

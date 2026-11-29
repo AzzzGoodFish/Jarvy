@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { useAction } from "../action";
+import { serverOrigin } from "../desktop";
 import { MachineKeyLine } from "./MachineKey";
 
 const shQuote = (value: string) => /^[A-Za-z0-9._:@/+=-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
@@ -12,7 +13,7 @@ const psQuote = (value: string) => /^[A-Za-z0-9._:@/+=-]+$/.test(value) ? value 
 
 /** Onboarding cards for adding a compute node (`jarvy-node`, A115) or remote host (`jarvy-agent` / Desktop App, A111). */
 export function DeviceConnect({ mode }: { mode: "compute" | "host" }) {
-  const origin = window.location.origin;
+  const origin = serverOrigin();
   const [deviceName, setDeviceName] = useState("");
   const [pairing, setPairing] = useState<DevicePairingToken | null>(null);
   const { busy, error, setError, run: act } = useAction<"issue" | "revoke">();

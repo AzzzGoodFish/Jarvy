@@ -6,6 +6,7 @@ import type { Connector, ConnectorAuthKind, ConnectorPreset } from "../../contra
 import { t } from "../i18n";
 import { errorText } from "../errors";
 import { useAction } from "../action";
+import { serverOrigin } from "../desktop";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { ConnectorItem } from "./ConnectorItem";
@@ -16,8 +17,15 @@ import "../styles/connectors.css";
 const byName = (a: Connector, b: Connector) =>
   a.name.localeCompare(b.name) || a.statusDetail.localeCompare(b.statusDetail) || a.createdAt - b.createdAt;
 const isLoopback = (host: string) => host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
-const defaultOrigin = () => window.location.protocol === "http:" && !isLoopback(window.location.hostname)
-  ? `https://${window.location.host}` : window.location.origin;
+const defaultOrigin = () => {
+  const current = serverOrigin();
+  try {
+    const parsed = new URL(current);
+    return parsed.protocol === "http:" && !isLoopback(parsed.hostname) ? `https://${parsed.host}` : parsed.origin;
+  } catch {
+    return current;
+  }
+};
 
 /** Settings → Connectors (A102): calm two-part directory — connected apps on top, available apps below,
  * and an inline form for custom remote HTTP MCP servers. */

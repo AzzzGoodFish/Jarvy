@@ -281,6 +281,7 @@ export const settings = {
   "security.activeSessions": "Active sign-in sessions",
   "security.tlsOnly": "Strict TLS-only mode (--tls-only)",
   "security.noWeb": "Public web UI disabled (--no-web)",
+  "security.apiGate": "Stealth API access gate (--api-gate)",
   "security.localWebPort": "Local loopback web UI",
   "security.trustProxy": "Trusted reverse proxy (--trust-proxy)",
   "security.revokeOthers": "Sign out other sessions",

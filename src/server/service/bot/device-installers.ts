@@ -52,7 +52,11 @@ case "$SERVER" in
     if [ -n "$FINGERPRINT" ]; then
       CA_DER="\${TMP}.root.der"
       CA_PEM="\${TMP}.root.pem"
-      curl -kfsSL "\${SERVER}/api/connection/root.crt" -o "$CA_DER"
+      if [ -n "$TOKEN" ]; then
+        curl -kfsSL -H "X-Pairing-Token: \${TOKEN}" "\${SERVER}/api/connection/root.crt" -o "$CA_DER"
+      else
+        curl -kfsSL "\${SERVER}/api/connection/root.crt" -o "$CA_DER"
+      fi
       ACTUAL_FP=""
       if command -v openssl >/dev/null 2>&1; then
         ACTUAL_FP="$(openssl x509 -inform DER -in "$CA_DER" -noout -fingerprint -sha256 | sed 's/^.*=//' | tr '[:lower:]' '[:upper:]')"
@@ -197,7 +201,7 @@ $CaDer = "$Tmp.root.der"
 $CaPem = "$Tmp.root.pem"
 try {
   if ($Server.StartsWith("https://") -and $Fingerprint) {
-    & curl.exe -kfsSL "$Server/api/connection/root.crt" -o $CaDer
+    & curl.exe -kfsSL -H "X-Pairing-Token: $Token" "$Server/api/connection/root.crt" -o $CaDer
     $Cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($CaDer)
     $HashBytes = [System.Security.Cryptography.SHA256]::Create().ComputeHash($Cert.RawData)
     $ActualFp = ([System.BitConverter]::ToString($HashBytes) -replace "-", ":").ToUpperInvariant()

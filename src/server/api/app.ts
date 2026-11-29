@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { ApiEnv, ApiServices } from "./context.js";
 import { createSecurityHeaders, createApiSecurity } from "./middleware/security.js";
+import { createApiGateMiddleware } from "./middleware/gate.js";
 import { handleError } from "./middleware/errors.js";
 import { installAuthentication } from "./routes/account.js";
 import { botRoutes } from "./routes/bots.js";
@@ -28,6 +29,8 @@ export interface HttpAppOptions {
   noWeb?: boolean;
   /** Trust X-Forwarded-For / X-Forwarded-Proto from loopback/LAN reverse proxies on THIS listener (F14). */
   trustProxy?: boolean;
+  /** Optional Stealth API Gate key (`--api-gate` / `JARVY_API_GATE_KEY`, A117). */
+  apiGateKey?: string | null;
   /** Returns true while the server is draining for shutdown/restart (A114). */
   isDraining?: () => boolean;
 }
@@ -36,6 +39,9 @@ export function createHttpApp(services: ApiServices, webRoot: string | null, opt
   const trustProxy = Boolean(options.trustProxy);
   const app = new Hono<ApiEnv>();
   app.use("*", createSecurityHeaders(() => services.connection.allowHttp(), trustProxy));
+  if (options.apiGateKey) {
+    app.use("*", createApiGateMiddleware(services, options.apiGateKey, trustProxy));
+  }
   if (options.isDraining) {
     const isDraining = options.isDraining;
     app.use("*", async (c, next) => {

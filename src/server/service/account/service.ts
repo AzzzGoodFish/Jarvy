@@ -33,6 +33,7 @@ const PENDING_SETUP_TTL_MS = 10 * 60_000;
 export interface RuntimeSecurityFlags {
   tlsOnly: boolean;
   noWeb: boolean;
+  apiGate: boolean;
   localWebPort: number | null;
   trustProxy: boolean;
 }
@@ -63,7 +64,7 @@ function constantTimeHexEqual(a: string, b: string): boolean {
  * rich session tracking with GeoIP, WebSocket revocation pub-sub, and security audit logging (A112/A115). */
 export class AccountService {
   private pendingTotp: { secret: string; expiresAt: number } | null = null;
-  private runtimeFlags: RuntimeSecurityFlags = { tlsOnly: false, noWeb: false, localWebPort: null, trustProxy: false };
+  private runtimeFlags: RuntimeSecurityFlags = { tlsOnly: false, noWeb: false, apiGate: false, localWebPort: null, trustProxy: false };
   private readonly revocationListeners = new Set<RevocationListener>();
   private readonly throttle: LoginThrottle;
 
@@ -203,6 +204,7 @@ export class AccountService {
       sessions,
       tlsOnly: this.runtimeFlags.tlsOnly,
       noWeb: this.runtimeFlags.noWeb,
+      apiGate: this.runtimeFlags.apiGate,
       localWebPort: this.runtimeFlags.localWebPort,
       trustProxy: this.runtimeFlags.trustProxy,
       recentEvents: this.store.security.recentEvents(50),

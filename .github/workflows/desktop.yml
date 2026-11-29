@@ -1,15 +1,14 @@
-# The desktop client (A96): builds the Windows installer and the Linux AppImage on every change to desktop/ or the
-# connector and keeps them as the run's artifacts. The client has Jarvy's version: for a Jarvy release tag (v*) they
-# go into that release, beside the npm package.
+# The desktop client (A96/A117): bundles the web SPA into the Electron app so Jarvy servers can run with `--no-web`
+# and `--api-gate`, builds Windows installer and Linux AppImage, and publishes SHA-256 sidecar checksums.
 name: Desktop client
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths: ["desktop/**", "src/connect/**", "src/contract/desktop.ts", "src/contract/device.ts", "src/contract/update.ts", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "src/connect/**", "src/web/**", "src/contract/**", ".github/workflows/desktop.yml"]
   pull_request:
-    paths: ["desktop/**", "src/connect/**", "src/contract/desktop.ts", "src/contract/device.ts", "src/contract/update.ts", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "src/connect/**", "src/web/**", "src/contract/**", ".github/workflows/desktop.yml"]
   workflow_dispatch:
 
 permissions:
@@ -22,32 +21,58 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm ci
-      - run: npm run check
-      - run: npm run dist
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - name: Build bundled Web UI
+        shell: bash
+        run: |
+          npm install --no-audit --no-fund
+          npx vite build
+      - name: Build Desktop client
+        working-directory: desktop
+        shell: bash
+        run: |
+          npm ci
+          npm run check
+          npm run dist
+      - name: Generate SHA-256 checksums
+        working-directory: desktop
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const path = require("node:path");
+            for (const name of fs.readdirSync("release")) {
+              if (!name.endsWith(".exe") && !name.endsWith(".AppImage")) continue;
+              const full = path.join("release", name);
+              const hash = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+              fs.writeFileSync(`${full}.sha256`, `${hash}  ${name}\n`);
+            }
+          '
       - uses: actions/upload-artifact@v4
         with:
           name: jarvy-desktop-${{ matrix.os }}
           path: |
             desktop/release/*.exe
+            desktop/release/*.exe.sha256
             desktop/release/*.AppImage
+            desktop/release/*.AppImage.sha256
           if-no-files-found: error
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: desktop
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         # The release is made by hand after npm publish (the release flow); wait for it, up to an hour.
         run: |
           for i in $(seq 1 120); do gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 && break; sleep 30; done
-          gh release upload "$GITHUB_REF_NAME" $(ls release/*.exe release/*.AppImage 2>/dev/null) --clobber
+          gh release upload "$GITHUB_REF_NAME" $(ls release/*.exe release/*.exe.sha256 release/*.AppImage release/*.AppImage.sha256 2>/dev/null) --clobber

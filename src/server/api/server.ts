@@ -5,6 +5,7 @@ import { networkInterfaces } from "node:os";
 import { getRequestListener, type HttpBindings } from "@hono/node-server";
 import type { ApiServices } from "./context.js";
 import { createHttpApp } from "./app.js";
+import { API_GATE_HEADER, verifyApiGateKey } from "../service/account/gate.js";
 import { clientIpFromIncoming, normalizeIp } from "./middleware/rate-limit.js";
 import { upgradeTerminal } from "./routes/terminals.js";
 
@@ -23,6 +24,8 @@ export interface ServerOptions {
   noWeb?: boolean;
   /** Trust X-Forwarded-For / X-Real-IP from loopback/LAN reverse proxies (`--trust-proxy`, A112). */
   trustProxy?: boolean;
+  /** Optional Stealth API Gate key (`--api-gate` / `JARVY_API_GATE_KEY`, A117). */
+  apiGateKey?: string | null;
   /** Returns true while the server is draining for shutdown/restart (A114). */
   isDraining?: () => boolean;
   maxConnections?: number;
@@ -141,9 +144,11 @@ export function createJarvyServer(
   options: ServerOptions = {},
 ): JarvyServer {
   const trustProxy = Boolean(options.trustProxy);
+  const apiGateKey = options.apiGateKey ?? null;
   const app = createHttpApp(services, webRoot, {
     noWeb: options.noWeb,
     trustProxy,
+    apiGateKey,
     ...(options.isDraining ? { isDraining: options.isDraining } : {}),
   });
   // HTTP/1 bindings are supplied by node:http. Keep Pi's global Fetch objects untouched.
@@ -160,6 +165,15 @@ export function createJarvyServer(
     if (redirectsToHttps(request, tls, () => services.connection.allowHttp())) { socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return; }
     const ip = clientIpFromIncoming(request, trustProxy);
     if (services.bots.devices.upgrade(request, socket, head, ip, (failIp, reason) => services.account.audit(reason, failIp, "WS /api/devices/connect"))) return;
+    if (apiGateKey) {
+      const provided = request.headers[API_GATE_HEADER];
+      const gateValue = Array.isArray(provided) ? provided[0] : provided;
+      if (!verifyApiGateKey(gateValue, apiGateKey)) {
+        services.account.audit("gate_denied", ip, `WS ${request.url ?? "/"}`);
+        socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        return;
+      }
+    }
     if (upgradeTerminal(request, socket, head, services, trustProxy)) return;
     socket.destroy();
   }, options);

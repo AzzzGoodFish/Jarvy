@@ -25,6 +25,8 @@ export interface DesktopUpdateStatus {
 export interface JarvyDesktop {
   /** The client's version. */
   version: string;
+  /** The real remote Jarvy server origin (e.g. `https://123.56.206.172`) when served through the local Desktop UI bridge (A117). */
+  serverOrigin?: string;
   /** The window has no system title bar (0.1.2 on): the page draws the strip at the top. */
   frameless?: boolean;
   /** A system notification; choosing it brings the window forward and opens `chatId`. */

@@ -20,6 +20,8 @@ import { spawnWinPty, type WinPtyProcess } from "./win-pty.js";
 export interface Trust {
   /** Jarvy's root certificate (PEM), accepted once by its fingerprint; null uses the OS/Node default system CA store. */
   ca: string | null;
+  /** Optional Stealth API Gate key (`X-Jarvy-Gate`) for servers running `--api-gate` (A117). */
+  gateKey?: string | null;
   /** Strictly reserved for TOFU bootstrap (`fetchRoot`), never used for authenticated API or WSS calls (P0 #4). */
   insecureBootstrap?: boolean;
 }
@@ -42,7 +44,11 @@ export function call(server: string, trust: Trust, method: string, path: string,
       : {};
     const req = (secure ? httpsRequest : httpRequest)(url, {
       method,
-      headers: { ...(options.body ? { "Content-Type": "application/json", Origin: url.origin } : {}), ...options.headers },
+      headers: {
+        ...(options.body ? { "Content-Type": "application/json", Origin: url.origin } : {}),
+        ...(trust.gateKey ? { "X-Jarvy-Gate": trust.gateKey } : {}),
+        ...options.headers,
+      },
       ...tlsOptions,
     }, res => {
       const chunks: Buffer[] = [];
@@ -58,8 +64,9 @@ export function call(server: string, trust: Trust, method: string, path: string,
 
 /** Jarvy's root certificate, fetched for manual SHA-256 fingerprint verification against Settings › Network.
  * Returns null when Jarvy sits behind a public-CA TLS proxy or serves plain HTTP (404). */
-export async function fetchRoot(server: string): Promise<{ pem: string; fingerprint: string } | null> {
-  const res = await call(server, { ca: null, insecureBootstrap: true }, "GET", "/api/connection/root.crt");
+export async function fetchRoot(server: string, gateKey?: string | null, pairingToken?: string | null): Promise<{ pem: string; fingerprint: string } | null> {
+  const headers = pairingToken ? { "X-Pairing-Token": pairingToken } : undefined;
+  const res = await call(server, { ca: null, gateKey: gateKey ?? null, insecureBootstrap: true }, "GET", "/api/connection/root.crt", { ...(headers ? { headers } : {}) });
   if (res.status === 404) return null;
   if (res.status !== 200) throw new Error(`Jarvy answered ${res.status} for its root certificate`);
   const cert = new X509Certificate(res.body);
@@ -171,7 +178,10 @@ export class Connector {
     const url = new URL(DEVICE_PATH, this.options.server);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url, {
-      headers: { Authorization: `Device ${this.options.token}` },
+      headers: {
+        Authorization: `Device ${this.options.token}`,
+        ...(this.options.trust.gateKey ? { "X-Jarvy-Gate": this.options.trust.gateKey } : {}),
+      },
       handshakeTimeout: 15_000,
       maxPayload: 64 * 2 ** 20,
       ...(url.protocol === "wss:" && this.options.trust.ca ? { ca: this.options.trust.ca } : {}),

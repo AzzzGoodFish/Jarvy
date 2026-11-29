@@ -284,6 +284,7 @@ export const settings: Part<typeof en> = {
   "security.activeSessions": "当前活跃登录会话",
   "security.tlsOnly": "纯 TLS 模式（--tls-only）",
   "security.noWeb": "公网无 Web 模式（--no-web）",
+  "security.apiGate": "公网 API 隐身准入（--api-gate）",
   "security.localWebPort": "仅本机 Web 端口",
   "security.trustProxy": "信任反向代理头（--trust-proxy）",
   "security.revokeOthers": "注销其他设备会话",

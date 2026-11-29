@@ -10,7 +10,8 @@ import { Application } from "./application.js";
 import {
   daemonLogPath, removePidFile, runningDaemon, signalDaemonReady, startDaemon, stopDaemon, writePidFile,
 } from "../common/daemon.js";
-import { initializeAccount, runResetPassword, runUnlockLogin } from "./cli-account.js";
+import { initializeAccount, runGateKey, runResetPassword, runUnlockLogin } from "./cli-account.js";
+import { loadOrCreateApiGateKey } from "./service/account/gate.js";
 import { loadServerCloud, runServerBackup, runServerRestore } from "./cli-cloud.js";
 import { respawnServerAfterShutdown, runServerUpdate } from "./cli-update.js";
 import { createServerShutdown } from "./shutdown.js";
@@ -48,10 +49,24 @@ function reachNotes(host: string, port: number, allowHttp: boolean): { info: str
   return { info, warning: allowHttp ? "WARNING: HTTP access is allowed in Settings → Network, so passwords and conversations reach other devices unencrypted." : null };
 }
 
-function securityOptions(args: string[]) {
+function securityOptions(args: string[], dataDir: string) {
   const tlsOnly = args.includes("--tls-only") || process.env.JARVY_TLS_ONLY === "1";
   const noWeb = args.includes("--no-web") || process.env.JARVY_NO_WEB === "1";
   const trustProxy = args.includes("--trust-proxy") || process.env.JARVY_TRUST_PROXY === "1";
+  const explicitGateKey = optionalOption(args, "--api-gate-key")?.trim() || process.env.JARVY_API_GATE_KEY?.trim() || "";
+  const apiGateEnabled = Boolean(explicitGateKey) || args.includes("--api-gate") || process.env.JARVY_API_GATE === "1";
+  let apiGateKey: string | null = null;
+  let apiGatePath: string | null = null;
+  if (apiGateEnabled) {
+    if (explicitGateKey) {
+      if (explicitGateKey.length < 16) throw new Error("--api-gate-key / JARVY_API_GATE_KEY must be at least 16 characters");
+      apiGateKey = explicitGateKey;
+    } else {
+      const loaded = loadOrCreateApiGateKey(dataDir);
+      apiGateKey = loaded.key;
+      apiGatePath = loaded.path;
+    }
+  }
   const rawLocalWebPort = optionalOption(args, "--local-web-port") ?? process.env.JARVY_LOCAL_WEB_PORT;
   let localWebPort: number | null = null;
   if (rawLocalWebPort !== undefined && rawLocalWebPort !== "") {
@@ -60,7 +75,7 @@ function securityOptions(args: string[]) {
       throw new Error("--local-web-port must be between 1 and 65535");
     }
   }
-  return { tlsOnly, noWeb, trustProxy, localWebPort };
+  return { tlsOnly, noWeb, apiGate: apiGateEnabled, apiGateKey, apiGatePath, trustProxy, localWebPort };
 }
 
 function listenOptions(args: string[]) {
@@ -89,6 +104,7 @@ function printRootHelp(): void {
     "  jarvy server reset-password [--username <name>] [--data-dir <path>]",
     "                                                                   Reset owner password (and optionally username) locally",
     "  jarvy server unlock-login [--data-dir <path>]                    Clear active login brute-force lockouts",
+    "  jarvy server gate-key [--rotate] [--data-dir <path>]             Show or rotate the stealth --api-gate key",
     "  jarvy server update  [--data-dir <path>] [--check]               Check for or install the latest Jarvy release",
     "",
     "Compute nodes use the standalone `jarvy-node` CLI (@goodfish/jarvy-node); remote hosts use `jarvy-agent`.",
@@ -112,11 +128,14 @@ async function handleServer(args: string[]): Promise<void> {
       "  reset-2fa      disable TOTP 2FA locally (emergency recovery)",
       "  reset-password reset owner password (and optionally --username <name>) locally",
       "  unlock-login   clear active brute-force login lockouts locally",
+      "  gate-key       show or rotate the stealth --api-gate key",
       "Options:",
       "  --data-dir <path>           data directory (default: ~/.jarvy or $JARVY_DATA_DIR)",
       "  --host <host>               bind address (default: 127.0.0.1)",
       "  --port <port>               listen port (default: 8080)",
       "  --no-web                    disable public web UI on main port (API & WS only, or $JARVY_NO_WEB=1)",
+      "  --api-gate                  hide public HTTP/WS behind bare 404 unless X-Jarvy-Gate matches ($JARVY_API_GATE=1)",
+      "  --api-gate-key <key>        explicit stealth API gate key (16+ chars, or $JARVY_API_GATE_KEY)",
       "  --local-web-port <port>     serve web UI strictly on 127.0.0.1:<port> for SSH tunnel/VPN ($JARVY_LOCAL_WEB_PORT)",
       "  --tls-only                  drop non-TLS connections immediately on main port ($JARVY_TLS_ONLY=1)",
       "  --trust-proxy               trust X-Forwarded-For from loopback/LAN reverse proxies ($JARVY_TRUST_PROXY=1)",
@@ -133,7 +152,7 @@ async function handleServer(args: string[]): Promise<void> {
     ].join("\n"));
     return;
   }
-  if (!["init", "start", "stop", "run", "status", "backup", "restore", "reset-2fa", "reset-password", "unlock-login", "update"].includes(action)) throw new Error(`Unknown server command: ${action}`);
+  if (!["init", "start", "stop", "run", "status", "backup", "restore", "reset-2fa", "reset-password", "unlock-login", "gate-key", "update"].includes(action)) throw new Error(`Unknown server command: ${action}`);
   const dir = option(rest, "--data-dir", defaultDataDir());
   const dataFlag = dir === defaultDataDir() ? "" : ` --data-dir ${dir}`;
 
@@ -142,6 +161,7 @@ async function handleServer(args: string[]): Promise<void> {
   if (action === "update") return runServerUpdate(dir, rest, SERVER_PID);
   if (action === "reset-password") return runResetPassword(dir, SERVER_PID, dataFlag, optionalOption(rest, "--username"));
   if (action === "unlock-login") return runUnlockLogin(dir, SERVER_PID, dataFlag);
+  if (action === "gate-key") { runGateKey(dir, rest.includes("--rotate")); return; }
   if (action === "reset-2fa") {
     const running = runningDaemon(dir, SERVER_PID);
     if (running) throw new Error(`Stop the running Jarvy server first (pid ${running.pid}): jarvy server stop${dataFlag}`);
@@ -189,7 +209,7 @@ async function handleServer(args: string[]): Promise<void> {
       await app.close();
     }
     // Strip secrets from daemon argv (already persisted in 0600 cloud.json / cloud-recovery.key) so they never appear in /proc/<pid>/cmdline.
-    const secretFlags = new Set(["--storage-secret-key", "--recovery-key"]);
+    const secretFlags = new Set(["--storage-secret-key", "--recovery-key", "--api-gate-key"]);
     const childRest: string[] = [];
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i]!;
@@ -224,7 +244,7 @@ async function handleServer(args: string[]): Promise<void> {
   try {
     if (!store.account.isInitialized()) await initializeAccount(store);
     const { host, port, url } = listenOptions(rest);
-    const sec = securityOptions(rest);
+    const sec = securityOptions(rest, store.path);
     if (sec.tlsOnly && isLoopbackHost(host)) throw new Error("--tls-only requires a non-loopback --host");
     if (sec.localWebPort !== null && sec.localWebPort === port && isLoopbackHost(host)) {
       throw new Error("--local-web-port cannot match --port on loopback");
@@ -233,15 +253,17 @@ async function handleServer(args: string[]): Promise<void> {
     const needsWebAssets = !sec.noWeb || sec.localWebPort !== null;
     if (needsWebAssets && !existsSync(join(webRoot, "index.html"))) throw new Error("Web build missing. Run npm run build first");
     app.connection.setTlsOnly(sec.tlsOnly);
-    app.account.setRuntimeSecurityFlags(sec);
+    app.account.setRuntimeSecurityFlags({
+      tlsOnly: sec.tlsOnly, noWeb: sec.noWeb, apiGate: sec.apiGate, localWebPort: sec.localWebPort, trustProxy: sec.trustProxy,
+    });
     let draining = false;
     const isDraining = () => draining;
     const tls = app.connection.prepare(host, port);
     const server = createJarvyServer(app, sec.noWeb ? null : webRoot, tls, {
-      tlsOnly: sec.tlsOnly, noWeb: sec.noWeb, trustProxy: sec.trustProxy, isDraining,
+      tlsOnly: sec.tlsOnly, noWeb: sec.noWeb, trustProxy: sec.trustProxy, apiGateKey: sec.apiGateKey, isDraining,
     });
     const localWeb = sec.localWebPort !== null
-      ? createJarvyServer(app, webRoot, null, { noWeb: false, trustProxy: false, isDraining })
+      ? createJarvyServer(app, webRoot, null, { noWeb: false, trustProxy: false, apiGateKey: null, isDraining })
       : null;
     const published = new PublishedListeners(app, tls, host, port, { tlsOnly: sec.tlsOnly, trustProxy: sec.trustProxy });
     const shutdown = createServerShutdown({
@@ -259,8 +281,9 @@ async function handleServer(args: string[]): Promise<void> {
     app.start();
     published.start();
     writePidFile(dir, SERVER_PID, { url });
-    const modeTags = [sec.noWeb && "no-web", sec.tlsOnly && "tls-only", sec.trustProxy && "trust-proxy"].filter(Boolean);
+    const modeTags = [sec.noWeb && "no-web", sec.tlsOnly && "tls-only", sec.apiGate && "api-gate", sec.trustProxy && "trust-proxy"].filter(Boolean);
     console.log(`Jarvy server running at ${url} (listening on ${host}, pid ${process.pid}${modeTags.length ? `, ${modeTags.join(", ")}` : ""})`);
+    if (sec.apiGatePath) console.log(`Stealth API gate enabled (key stored at ${sec.apiGatePath}; run \`jarvy server gate-key\` to inspect)`);
     if (sec.localWebPort !== null) console.log(`Local-only web UI: http://127.0.0.1:${sec.localWebPort} (accessible via localhost / SSH tunnel)`);
     if (cloud) console.log(`Cloud storage: s3://${cloud.bucket}/${cloud.prefix} (epoch ${app.cloudStatus().epoch ?? 0})`);
     const notes = reachNotes(host, port, app.connection.allowHttp());

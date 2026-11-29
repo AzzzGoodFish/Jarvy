@@ -69,7 +69,7 @@ export async function enrollClient(
   const deviceName = options.name?.trim() || hostname();
   let trust: Trust = { ca: null };
   if (new URL(server).protocol === "https:") {
-    const root = await fetchRoot(server);
+    const root = await fetchRoot(server, null, options.token);
     if (root) {
       const expected = options.fingerprint ? normalizeFp(options.fingerprint) : "";
       if (!expected) {
@@ -82,6 +82,7 @@ export async function enrollClient(
     }
   }
   const res = await call(server, trust, "POST", DEVICE_ENROLL_PATH, {
+    headers: { "X-Pairing-Token": options.token },
     body: JSON.stringify({ token: options.token, name: deviceName }),
   });
   if (res.status !== 201) {

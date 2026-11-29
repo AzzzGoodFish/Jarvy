@@ -37,7 +37,7 @@ func normalizeFingerprint(raw string) string {
 }
 
 // fetchRootCert downloads Jarvy's public root CA certificate (DER) when connecting over HTTPS.
-func fetchRootCert(server string) (pemStr string, fingerprint string, ok bool, err error) {
+func fetchRootCert(server, pairingToken string) (pemStr string, fingerprint string, ok bool, err error) {
 	if !strings.HasPrefix(server, "https://") {
 		return "", "", false, nil
 	}
@@ -45,7 +45,14 @@ func fetchRootCert(server string) (pemStr string, fingerprint string, ok bool, e
 	if err != nil {
 		return "", "", false, err
 	}
-	resp, err := client.Get(server + "/api/connection/root.crt")
+	req, err := http.NewRequest("GET", server+"/api/connection/root.crt", nil)
+	if err != nil {
+		return "", "", false, err
+	}
+	if strings.TrimSpace(pairingToken) != "" {
+		req.Header.Set("X-Pairing-Token", strings.TrimSpace(pairingToken))
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", "", false, fmt.Errorf("failed to fetch root certificate from %s: %w", server, err)
 	}
@@ -68,8 +75,8 @@ func fetchRootCert(server string) (pemStr string, fingerprint string, ok bool, e
 	return string(block), fp, true, nil
 }
 
-func verifyTrust(server, expectedFP string) (*string, error) {
-	pemStr, gotFP, hasRoot, err := fetchRootCert(server)
+func verifyTrust(server, expectedFP, pairingToken string) (*string, error) {
+	pemStr, gotFP, hasRoot, err := fetchRootCert(server, pairingToken)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +102,7 @@ func verifyTrust(server, expectedFP string) (*string, error) {
 }
 
 func enrollWithToken(server, pairingToken, expectedFP, deviceName string) (*DeviceConfig, error) {
-	caPEM, err := verifyTrust(server, expectedFP)
+	caPEM, err := verifyTrust(server, expectedFP, pairingToken)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +117,13 @@ func enrollWithToken(server, pairingToken, expectedFP, deviceName string) (*Devi
 		"token": pairingToken,
 		"name":  strings.TrimSpace(deviceName),
 	})
-	resp, err := client.Post(server+"/api/devices/enroll", "application/json", bytes.NewReader(body))
+	req, err := http.NewRequest("POST", server+"/api/devices/enroll", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Pairing-Token", strings.TrimSpace(pairingToken))
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("enrollment request failed: %w", err)
 	}
@@ -150,7 +163,7 @@ func enrollWithToken(server, pairingToken, expectedFP, deviceName string) (*Devi
 }
 
 func loginWithPassword(server, expectedFP, deviceName string) (*DeviceConfig, error) {
-	caPEM, err := verifyTrust(server, expectedFP)
+	caPEM, err := verifyTrust(server, expectedFP, "")
 	if err != nil {
 		return nil, err
 	}
