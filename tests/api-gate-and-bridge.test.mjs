@@ -1,13 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, statSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, statSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Application } from "../.test-dist/server/application.js";
 import { createJarvyServer } from "../.test-dist/server/api/server.js";
 import { makeRoot, makeServer } from "../.test-dist/server/infra/tls/x509.js";
-import { loadOrCreateApiGateKey, rotateApiGateKey, verifyApiGateKey } from "../.test-dist/server/service/account/gate.js";
+import { API_GATE_HEADER, loadOrCreateApiGateKey, rotateApiGateKey, verifyApiGateKey } from "../.test-dist/server/service/account/gate.js";
 import { call } from "../.test-dist/connect/connector.js";
 import { DesktopBridge, BRIDGE_HEADER } from "../.test-dist/desktop-bridge/bridge.js";
 
@@ -143,6 +145,92 @@ test("End-to-end: --no-web --tls-only --api-gate hides server from scanners whil
     server?.close();
     await app.close();
     if (prevGeo === undefined) delete process.env.JARVY_DISABLE_GEOIP; else process.env.JARVY_DISABLE_GEOIP = prevGeo;
+    if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = prevXdg;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI: real jarvy server run --no-web --api-gate creates api-gate.key inside --data-dir and gates requests", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jarvy-cli-gate-"));
+  const dataDir = join(dir, "data");
+  const prevXdg = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = join(dir, "xdg");
+  let child = null;
+  try {
+    // Initialize owner account in dataDir so server run starts non-interactively.
+    const app = await Application.open(dataDir, { startCloudSync: false });
+    try {
+      app.store.account.initialize("cli_gate_owner", "UltraStrong!Pass2026#");
+    } finally {
+      await app.close();
+    }
+
+    const freePort = await new Promise((resolvePort, rejectPort) => {
+      const probe = createNetServer();
+      probe.once("error", rejectPort);
+      probe.listen(0, "127.0.0.1", () => {
+        const addr = probe.address();
+        const port = typeof addr === "object" && addr ? addr.port : 0;
+        probe.close(() => resolvePort(port));
+      });
+    });
+
+    child = spawn(process.execPath, [
+      join(process.cwd(), "dist/server/cli.js"),
+      "server", "run",
+      "--host", "127.0.0.1",
+      "--port", String(freePort),
+      "--data-dir", dataDir,
+      "--no-web",
+      "--api-gate",
+    ], {
+      env: { ...process.env, XDG_CONFIG_HOME: join(dir, "xdg"), JARVY_DISABLE_GEOIP: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    let logs = "";
+    await new Promise((resolveReady, rejectReady) => {
+      const timer = setTimeout(() => rejectReady(new Error(`Server did not start in time:\n${logs}`)), 15_000);
+      const onData = chunk => {
+        logs += chunk.toString("utf8");
+        if (logs.includes("Jarvy server running at")) {
+          clearTimeout(timer);
+          resolveReady();
+        }
+      };
+      child.stdout.on("data", onData);
+      child.stderr.on("data", onData);
+      child.once("exit", code => {
+        clearTimeout(timer);
+        rejectReady(new Error(`Server exited early with code ${code}:\n${logs}`));
+      });
+    });
+
+    const keyPath = join(dataDir, "api-gate.key");
+    const gateKey = readFileSync(keyPath, "utf8").trim();
+    assert.match(gateKey, /^jvy_gate_[A-Za-z0-9_-]{32,}$/);
+    assert.equal(statSync(keyPath).mode & 0o777, 0o600);
+
+    const ungated = await fetch(`http://127.0.0.1:${freePort}/api/me`);
+    assert.equal(ungated.status, 404);
+
+    const gatedMe = await fetch(`http://127.0.0.1:${freePort}/api/me`, {
+      headers: { [API_GATE_HEADER]: gateKey },
+    });
+    assert.equal(gatedMe.status, 401);
+
+    const gatedRoot = await fetch(`http://127.0.0.1:${freePort}/`, {
+      headers: { [API_GATE_HEADER]: gateKey },
+    });
+    assert.equal(gatedRoot.status, 404);
+  } finally {
+    if (child && child.exitCode === null) {
+      child.kill("SIGTERM");
+      await new Promise(resolveExit => {
+        const timer = setTimeout(() => { child.kill("SIGKILL"); resolveExit(); }, 5000);
+        child.once("exit", () => { clearTimeout(timer); resolveExit(); });
+      });
+    }
     if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = prevXdg;
     rmSync(dir, { recursive: true, force: true });
   }

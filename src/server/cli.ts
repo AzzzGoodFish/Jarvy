@@ -244,7 +244,7 @@ async function handleServer(args: string[]): Promise<void> {
   try {
     if (!store.account.isInitialized()) await initializeAccount(store);
     const { host, port, url } = listenOptions(rest);
-    const sec = securityOptions(rest, store.path);
+    const sec = securityOptions(rest, dirname(store.path));
     if (sec.tlsOnly && isLoopbackHost(host)) throw new Error("--tls-only requires a non-loopback --host");
     if (sec.localWebPort !== null && sec.localWebPort === port && isLoopbackHost(host)) {
       throw new Error("--local-web-port cannot match --port on loopback");
