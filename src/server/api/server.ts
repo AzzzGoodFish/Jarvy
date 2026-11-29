@@ -140,8 +140,12 @@ export function createJarvyServer(
   tls: { key: string; cert: string } | null,
   options: ServerOptions = {},
 ): JarvyServer {
-  const app = createHttpApp(services, webRoot, { noWeb: options.noWeb, ...(options.isDraining ? { isDraining: options.isDraining } : {}) });
   const trustProxy = Boolean(options.trustProxy);
+  const app = createHttpApp(services, webRoot, {
+    noWeb: options.noWeb,
+    trustProxy,
+    ...(options.isDraining ? { isDraining: options.isDraining } : {}),
+  });
   // HTTP/1 bindings are supplied by node:http. Keep Pi's global Fetch objects untouched.
   const handle = getRequestListener((request, bindings) => app.fetch(request, bindings as HttpBindings), { overrideGlobalObjects: false });
   return dualProtocol(tls, (request, response) => {
@@ -156,7 +160,7 @@ export function createJarvyServer(
     if (redirectsToHttps(request, tls, () => services.connection.allowHttp())) { socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return; }
     const ip = clientIpFromIncoming(request, trustProxy);
     if (services.bots.devices.upgrade(request, socket, head, ip, (failIp, reason) => services.account.audit(reason, failIp, "WS /api/devices/connect"))) return;
-    if (upgradeTerminal(request, socket, head, services)) return;
+    if (upgradeTerminal(request, socket, head, services, trustProxy)) return;
     socket.destroy();
   }, options);
 }

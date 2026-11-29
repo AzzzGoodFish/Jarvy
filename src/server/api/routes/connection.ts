@@ -5,12 +5,12 @@ import { jsonBody, readJson } from "../middleware/body.js";
 import { IpRateLimiter, rateLimitMiddleware } from "../middleware/rate-limit.js";
 
 /** The root certificate is public, so devices can fetch it before signing in (A51), rate-limited against floods (A112). */
-export function rootCertificateRoute(connection: ApiServices["connection"], account?: ApiServices["account"]) {
+export function rootCertificateRoute(connection: ApiServices["connection"], account?: ApiServices["account"], trustProxy = false) {
   const routes = new Hono<ApiEnv>();
   const limiter = new IpRateLimiter({ maxPerWindow: 30, windowMs: 60_000, burst: 15 });
   routes.use("/connection/root.crt", rateLimitMiddleware(
     limiter,
-    () => account?.runtimeSecurityFlags().trustProxy ?? false,
+    () => trustProxy,
     (ip, path) => account?.audit("rate_limited", ip, `GET ${path}`),
   ));
   routes.get("/connection/root.crt", c => {

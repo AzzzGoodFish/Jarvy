@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import type { ConnectorProvider } from "../../../contract/connectors.js";
 import type { ApiEnv, ApiServices } from "../context.js";
 import { jsonBody, readJson } from "../middleware/body.js";
+import { IpRateLimiter, rateLimitMiddleware } from "../middleware/rate-limit.js";
 import { messageView } from "../views/chat.js";
 
 function escapeHtml(value: string): string {
@@ -30,8 +31,18 @@ function callbackPage(result: { ok: boolean; name?: string; message: string }): 
 }
 
 /** Public OAuth callback route: registered before session auth because SameSite=Strict omits cookies on cross-site redirects. */
-export function connectorCallbackRoute(connectors: ApiServices["connectors"]) {
+export function connectorCallbackRoute(
+  connectors: ApiServices["connectors"],
+  account?: ApiServices["account"],
+  trustProxy = false,
+) {
   const routes = new Hono<ApiEnv>();
+  const limiter = new IpRateLimiter({ maxPerWindow: 20, windowMs: 60_000, burst: 10 });
+  routes.use("/connectors/oauth/callback", rateLimitMiddleware(
+    limiter,
+    () => trustProxy,
+    (ip, path) => account?.audit("rate_limited", ip, `GET ${path}`),
+  ));
   routes.get("/connectors/oauth/callback", async c => {
     const result = await connectors.oauth.handleCallback({
       code: c.req.query("code"),

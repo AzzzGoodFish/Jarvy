@@ -102,6 +102,7 @@ export class Application {
     this.auth = new CredentialLogins(store, this.credentials, id => this.bots.connectionChanged(id));
     this.connection = new ConnectionService(store, dataDir);
     this.account = new AccountService(store, createHash("sha256").update(dataDir).digest("hex").slice(0, 10));
+    this.account.onSessionsRevoked(hashes => this.terminals.disconnectSessions(hashes));
     this.models = new ModelService(store, this.credentials, this.auth, id => this.bots.connectionChanged(id), catalog);
   }
   static async open(dataDir: string, options: { factory?: SessionFactory; onCompromised?: () => void; cloud?: CloudStorageConfig; startCloudSync?: boolean } = {}): Promise<Application> {

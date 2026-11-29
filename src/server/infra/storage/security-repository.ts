@@ -9,9 +9,19 @@ export interface ThrottleRow {
 }
 
 const MAX_THROTTLE_KEYS = 2000;
-const MAX_AUDIT_EVENTS = 200;
+const MAX_CRITICAL_EVENTS = 500;
+const MAX_NOISY_EVENTS = 200;
 
-/** Persistence for login throttling and security audit events (A112). */
+const NOISY_EVENT_KINDS = [
+  "rate_limited",
+  "download_denied",
+  "ws_auth_failed",
+  "ws_rate_limited",
+  "ws_auth_blocked",
+] as const;
+const NOISY_SQL_LIST = NOISY_EVENT_KINDS.map(k => `'${k}'`).join(",");
+
+/** Persistence for login throttling and partitioned security audit events (A112/A115). */
 export class SecurityRepository {
   constructor(private readonly db: DatabaseSync) {}
 
@@ -27,7 +37,6 @@ export class SecurityRepository {
       `INSERT INTO login_throttle(key, attempts, locked_until, updated_at) VALUES(?,?,?,?)
        ON CONFLICT(key) DO UPDATE SET attempts=excluded.attempts, locked_until=excluded.locked_until, updated_at=excluded.updated_at`,
     ).run(row.key, row.attempts, row.lockedUntil, row.updatedAt);
-    // Keep table bounded against public IP spray scanners.
     const count = (this.db.prepare("SELECT COUNT(*) AS n FROM login_throttle").get() as { n: number }).n;
     if (count > MAX_THROTTLE_KEYS) {
       this.db.prepare(
@@ -40,30 +49,48 @@ export class SecurityRepository {
     this.db.prepare("DELETE FROM login_throttle WHERE key=?").run(key);
   }
 
+  clearAllThrottles(): number {
+    return Number(this.db.prepare("DELETE FROM login_throttle").run().changes);
+  }
+
   pruneStaleThrottle(olderThanMs: number): void {
     this.db.prepare("DELETE FROM login_throttle WHERE updated_at < ? AND locked_until < ?").run(olderThanMs, Date.now());
   }
 
   recordEvent(kind: string, ip: string, detail: string): SecurityAuditEvent {
     const at = Date.now();
+    const safeKind = kind.slice(0, 64);
     const safeIp = ip.slice(0, 128);
     const safeDetail = detail.slice(0, 500);
     const result = this.db.prepare(
       "INSERT INTO security_events(at, kind, ip, detail) VALUES(?,?,?,?)",
-    ).run(at, kind.slice(0, 64), safeIp, safeDetail);
+    ).run(at, safeKind, safeIp, safeDetail);
     const id = Number(result.lastInsertRowid);
-    // Ring-buffer cap in SQLite so audit log never grows unboundedly.
-    const count = (this.db.prepare("SELECT COUNT(*) AS n FROM security_events").get() as { n: number }).n;
-    if (count > MAX_AUDIT_EVENTS + 40) {
-      this.db.prepare(
-        "DELETE FROM security_events WHERE id NOT IN (SELECT id FROM security_events ORDER BY id DESC LIMIT ?)",
-      ).run(MAX_AUDIT_EVENTS);
+
+    // Partition ring-buffer retention so unauthenticated probe floods cannot erase critical auth audit history (F11).
+    const isNoisy = (NOISY_EVENT_KINDS as readonly string[]).includes(safeKind);
+    if (isNoisy) {
+      const count = (this.db.prepare(`SELECT COUNT(*) AS n FROM security_events WHERE kind IN (${NOISY_SQL_LIST})`).get() as { n: number }).n;
+      if (count > MAX_NOISY_EVENTS + 40) {
+        this.db.prepare(
+          `DELETE FROM security_events WHERE kind IN (${NOISY_SQL_LIST})
+             AND id NOT IN (SELECT id FROM security_events WHERE kind IN (${NOISY_SQL_LIST}) ORDER BY id DESC LIMIT ?)`,
+        ).run(MAX_NOISY_EVENTS);
+      }
+    } else {
+      const count = (this.db.prepare(`SELECT COUNT(*) AS n FROM security_events WHERE kind NOT IN (${NOISY_SQL_LIST})`).get() as { n: number }).n;
+      if (count > MAX_CRITICAL_EVENTS + 40) {
+        this.db.prepare(
+          `DELETE FROM security_events WHERE kind NOT IN (${NOISY_SQL_LIST})
+             AND id NOT IN (SELECT id FROM security_events WHERE kind NOT IN (${NOISY_SQL_LIST}) ORDER BY id DESC LIMIT ?)`,
+        ).run(MAX_CRITICAL_EVENTS);
+      }
     }
-    return { id, at, kind, ip: safeIp, detail: safeDetail };
+    return { id, at, kind: safeKind, ip: safeIp, detail: safeDetail };
   }
 
-  recentEvents(limit = 30): SecurityAuditEvent[] {
-    const cap = Math.max(1, Math.min(MAX_AUDIT_EVENTS, limit));
+  recentEvents(limit = 50): SecurityAuditEvent[] {
+    const cap = Math.max(1, Math.min(MAX_CRITICAL_EVENTS, limit));
     return this.db.prepare(
       "SELECT id, at, kind, ip, detail FROM security_events ORDER BY id DESC LIMIT ?",
     ).all(cap) as unknown as SecurityAuditEvent[];

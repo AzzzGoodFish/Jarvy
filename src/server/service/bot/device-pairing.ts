@@ -16,6 +16,7 @@ const MAX_TTL_SECONDS = 60 * 60;
 const MAX_ACTIVE_TOKENS = 50;
 const RATE_WINDOW_MS = 5 * 60_000;
 const RATE_LIMIT_FAILS = 10;
+const MAX_FAILURE_IPS = 4000;
 
 interface StoredPairingToken {
   id: string;
@@ -127,6 +128,11 @@ export class DevicePairingStore {
     const now = Date.now();
     const list = (this.failures.get(ip) ?? []).filter(ts => now - ts < RATE_WINDOW_MS);
     list.push(now);
+    this.failures.delete(ip);
+    if (this.failures.size >= MAX_FAILURE_IPS) {
+      const oldest = this.failures.keys().next().value;
+      if (oldest !== undefined) this.failures.delete(oldest);
+    }
     this.failures.set(ip, list);
   }
 }

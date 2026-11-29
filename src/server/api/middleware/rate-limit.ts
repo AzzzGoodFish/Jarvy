@@ -1,35 +1,48 @@
 import type { IncomingMessage } from "node:http";
+import { isIP } from "node:net";
 import type { Context, MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { isTrustedProxyPeer, normalizeIp, rateLimitBucketKey } from "../../shared/net.js";
 import type { ApiEnv } from "../context.js";
 
+export { normalizeIp, rateLimitBucketKey };
+
 /** Extracts the true client IP, honoring `X-Forwarded-For` / `X-Real-IP` ONLY when `trustProxy` is explicitly enabled
- * and the direct socket peer is loopback or private RFC1918 LAN (A112). */
-export function normalizeIp(address: string | undefined): string {
-  return (address ?? "unknown").replace(/^::ffff:/, "");
-}
-
-function isTrustedProxyPeer(ip: string): boolean {
-  if (ip === "::1" || ip.startsWith("127.")) return true;
-  if (ip.startsWith("10.") || ip.startsWith("192.168.")) return true;
-  const m = /^172\.(\d+)\./.exec(ip);
-  if (m) {
-    const second = Number(m[1]);
-    return second >= 16 && second <= 31;
-  }
-  return ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("fe80:");
-}
-
+ * and the direct socket peer is loopback or private RFC1918 LAN. Walks `X-Forwarded-For` from right to left so a
+ * spoofed leftmost header cannot bypass IP rate limits or poison audit/fail2ban logs (A112/F4). */
 export function clientIpFromIncoming(req: IncomingMessage, trustProxy: boolean): string {
   const peer = normalizeIp(req.socket.remoteAddress);
   if (!trustProxy || !isTrustedProxyPeer(peer)) return peer;
-  const xff = req.headers["x-forwarded-for"];
-  const firstXff = (Array.isArray(xff) ? xff[0] : xff)?.split(",")[0]?.trim();
-  if (firstXff && /^[0-9a-fA-F:.]{2,64}$/.test(firstXff)) return normalizeIp(firstXff);
+
+  const rawXff = req.headers["x-forwarded-for"];
+  const xffText = Array.isArray(rawXff) ? rawXff.join(",") : rawXff;
+  if (xffText) {
+    const hops = xffText
+      .split(",")
+      .map(part => normalizeIp(part))
+      .filter(ip => isIP(ip) !== 0);
+    // Walk right-to-left: skip trusted internal proxy hops, return the rightmost untrusted client hop.
+    for (let i = hops.length - 1; i >= 0; i--) {
+      if (!isTrustedProxyPeer(hops[i]!)) return hops[i]!;
+    }
+    if (hops.length > 0) return hops[0]!;
+  }
+
   const realIp = req.headers["x-real-ip"];
-  const singleReal = (Array.isArray(realIp) ? realIp[0] : realIp)?.trim();
-  if (singleReal && /^[0-9a-fA-F:.]{2,64}$/.test(singleReal)) return normalizeIp(singleReal);
+  const singleReal = normalizeIp(Array.isArray(realIp) ? realIp[0] : realIp);
+  if (isIP(singleReal) !== 0) return singleReal;
   return peer;
+}
+
+/** True when the client connection is TLS directly OR terminated by a trusted reverse proxy (`X-Forwarded-Proto: https`). */
+export function isEncryptedRequest(req: IncomingMessage, trustProxy: boolean): boolean {
+  if ((req.socket as { encrypted?: boolean }).encrypted) return true;
+  if (!trustProxy) return false;
+  const peer = normalizeIp(req.socket.remoteAddress);
+  if (!isTrustedProxyPeer(peer)) return false;
+  const proto = req.headers["x-forwarded-proto"];
+  const first = (Array.isArray(proto) ? proto[0] : proto)?.split(",")[0]?.trim().toLowerCase();
+  return first === "https";
 }
 
 export function clientIp(c: Context<ApiEnv>, trustProxy: boolean): string {
@@ -41,7 +54,7 @@ interface Bucket {
   lastRefill: number;
 }
 
-/** Bounded in-memory token-bucket rate limiter per IP (A112). */
+/** Bounded in-memory token-bucket rate limiter per IP (or IPv6 /64 prefix) (A112/A115). */
 export class IpRateLimiter {
   private readonly buckets = new Map<string, Bucket>();
   private readonly maxEntries: number;
@@ -55,7 +68,8 @@ export class IpRateLimiter {
   }
 
   /** Consumes 1 token for `key`. Returns `0` if allowed, or retry-after seconds if rate-limited. */
-  take(key: string, now = Date.now()): number {
+  take(rawKey: string, now = Date.now()): number {
+    const key = rateLimitBucketKey(rawKey);
     let bucket = this.buckets.get(key);
     if (bucket) {
       const elapsed = Math.max(0, now - bucket.lastRefill);

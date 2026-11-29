@@ -44,7 +44,7 @@
 }
 .jv-sec-recovery-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: var(--ui-space-6);
   margin: var(--ui-space-8) 0;
 }
@@ -53,8 +53,91 @@
   border-radius: var(--ui-radius-sm);
   background: var(--ui-bg-subtle);
   font-family: var(--ui-font-mono);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-text-xs);
   text-align: center;
+}
+.jv-sec-strength {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+}
+.jv-sec-strength-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ui-bg-subtle);
+  overflow: hidden;
+}
+.jv-sec-strength-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 160ms ease;
+  background: var(--ui-danger, #dc2626);
+}
+.jv-sec-strength[data-level="fair"] .jv-sec-strength-bar > span {
+  background: var(--ui-warning, #d97706);
+}
+.jv-sec-strength[data-level="strong"] .jv-sec-strength-bar > span {
+  background: var(--ui-success, #16a34a);
+}
+.jv-sec-strength-label {
+  font-size: var(--ui-text-xs);
+  color: var(--ui-text-secondary);
+}
+.jv-sec-session-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ui-space-10);
+}
+.jv-sec-session-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.jv-sec-session-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-6);
+  font-size: var(--ui-text-sm);
+}
+.jv-sec-session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-10);
+  font-size: var(--ui-text-xs);
+  color: var(--ui-text-secondary);
+}
+.jv-sec-session-meta code {
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-xs);
+}
+.jv-sec-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: var(--ui-bg-subtle);
+  color: var(--ui-text-secondary);
+  border: 1px solid var(--ui-border-default);
+}
+.jv-sec-pill[data-tone="current"],
+.jv-sec-pill[data-tone="active"] {
+  color: var(--ui-success, #16a34a);
+  border-color: color-mix(in srgb, var(--ui-success, #16a34a) 35%, transparent);
+}
+.jv-sec-pill[data-tone="warn"] {
+  color: var(--ui-warning, #d97706);
+  border-color: color-mix(in srgb, var(--ui-warning, #d97706) 40%, transparent);
 }
 .jv-sec-event-row {
   display: flex;

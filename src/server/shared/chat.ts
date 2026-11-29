@@ -52,7 +52,7 @@ export interface ChatMessage {
   refs: MessageRef[];
 }
 export class ChatError extends Error {
-  constructor(readonly status: 400 | 403 | 404 | 409 | 413, message: string, readonly code?: ErrorCode, readonly params?: ErrorParams) { super(message); }
+  constructor(readonly status: 400 | 403 | 404 | 409 | 413 | 429, message: string, readonly code?: ErrorCode, readonly params?: ErrorParams) { super(message); }
 }
 
 export interface DeliveryMessage extends MessageDraft {

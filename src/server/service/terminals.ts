@@ -58,6 +58,7 @@ interface ClientState {
   ready: boolean;
   pending: Buffer[];
   barrier: number;
+  sessionHash?: string;
 }
 
 class ManagedTerminal {
@@ -225,9 +226,9 @@ class ManagedTerminal {
     });
   }
 
-  attach(ws: WebSocket): void {
+  attach(ws: WebSocket, sessionHash?: string): void {
     if (this.disposed) { ws.close(1001, "Terminal closed"); return; }
-    const client: ClientState = { ready: false, pending: [], barrier: 0 };
+    const client: ClientState = { ready: false, pending: [], barrier: 0, ...(sessionHash ? { sessionHash } : {}) };
     this.clients.set(ws, client);
     this.queueSnapshot(ws, client);
     this.onChanged();
@@ -252,6 +253,14 @@ class ManagedTerminal {
     };
     ws.on("close", detach);
     ws.on("error", () => { detach(); ws.terminate(); });
+  }
+
+  disconnectSessions(revokedHashes: Set<string>): void {
+    for (const [ws, client] of [...this.clients.entries()]) {
+      if (client.sessionHash && revokedHashes.has(client.sessionHash)) {
+        try { ws.close(4001, "Session revoked"); } catch { ws.terminate(); }
+      }
+    }
   }
 
   resize(cols: number, rows: number): void {
@@ -446,10 +455,15 @@ export class TerminalService {
 
   has(id: string): boolean { return this.sessions.has(id); }
 
-  attach(id: string, ws: WebSocket): void {
+  attach(id: string, ws: WebSocket, sessionHash?: string): void {
     const session = this.sessions.get(id);
     if (!session) { ws.close(4404, "Terminal not found"); return; }
-    session.attach(ws);
+    session.attach(ws, sessionHash);
+  }
+
+  /** Immediately disconnects interactive terminal WebSockets tied to revoked or logged-out owner sessions (F6). */
+  disconnectSessions(revokedHashes: Set<string>): void {
+    for (const session of this.sessions.values()) session.disconnectSessions(revokedHashes);
   }
 
   closeAll(): void {
