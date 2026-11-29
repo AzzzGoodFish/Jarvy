@@ -2,6 +2,25 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.22.0 — 2026-11-29
+
+**Before upgrading:** let active Bot work finish and back up the data directory and the separate master key. The first start upgrades the database from v37 to v38 to record active session telemetry (IP, GeoIP location, client device/browser, and activity state). Existing chats, secrets, environments, and grants stay in place. A server restart ends open terminal sessions. To roll back, restore the pre-upgrade backup with the previous version.
+
+### Added
+
+- **Stealth API Gate (`--api-gate` / `--api-gate-key`) and Bundled Desktop Offline UI Bridge (A117).** Public Jarvy servers can now run with `--tls-only --no-web --api-gate`, returning a featureless `404 Not Found` on every HTTP and WebSocket route (including `/`, `/api/login`, and `/api/connection/root.crt`) unless the caller presents `X-Jarvy-Gate` (managed via `jarvy server gate-key [--rotate]`). Jarvy Desktop now bundles `dist/web/` directly inside the Electron app and serves it through a hardened ephemeral `127.0.0.1` localhost bridge gated by a per-launch 256-bit `X-Jarvy-Bridge` header (never exposed to page JS), proxying `/api/*` and terminal WebSockets over pinned TLS + `X-Jarvy-Gate`. Paired `Device` tokens and one-time `X-Pairing-Token` onboarding (`jarvy-agent`, `jarvy-node`) continue to work seamlessly.
+- **Standalone `@goodfish/jarvy-node` Compute Node CLI (A115).** Extracts compute-node management from `jarvy client` into a dedicated zero-dependency `jarvy-node` CLI (`join`, `login`, `start`, `stop`, `run`, `status`, `logs`, `logout`, `update`), adds a one-line `install-node.sh` installer with pinned Root CA verification, and streamlines the **Environments → Add** onboarding flow.
+- **Active session telemetry, online credential rotation, and 3-tier brute-force defense.** **Settings → Security** now displays each active session's IP address, GeoIP location, client device/browser, activity state, and IP-change anomaly alerts (`session_ip_changed`), lets the owner rotate username and password online (automatically revoking other sessions and closing active terminal WebSockets), and enforces strong password policy plus 3-tier login lockouts (`5m → 60m → 24h`) with `jarvy server reset-password` and `jarvy server unlock-login` local CLI escapes.
+- **Live non-blocking server & desktop update progress.** **Settings → About** and a persistent global status pill track download/install progress in real time without blocking the UI.
+- **Desktop installer SHA-256 verification.** Desktop release builds publish `.exe.sha256` and `.AppImage.sha256` sidecars, and the desktop updater verifies streaming SHA-256 checksums before executing any update.
+
+### Security & Fixes
+
+- **Bot-scoped HKDF workspace cloud encryption (`vault-v2`).** Derives per-Bot workspace keys via HKDF so no single Bot workspace shares the global cloud vault key, and hardens `jarvy server restore` against path traversal, symlinks, and setuid modes.
+- **TLS & installer MITM fixes.** Removes insecure default TLS bypasses across `connector.ts`, `jarvy-agent`, and Desktop trust pinning; one-line installers now verify the Root CA SHA-256 fingerprint and pass pairing tokens via `X-Pairing-Token` header rather than URL query parameters.
+- **TOTP 2FA fail-closed & overwrite protection.** Refuses overwriting active TOTP secrets without disabling first and fails closed if master-key decryption of a stored TOTP secret fails.
+- **Proxy, CSRF, and published-port hardening.** Parses rightmost untrusted `X-Forwarded-For` hops with IPv6 `/64` bucketing, respects `X-Forwarded-Proto` for HSTS, rejects `Sec-Fetch-Site: cross-site` mutations, and strips Jarvy session cookies from published-port WebSocket `101` upgrade responses.
+
 ## 0.21.3 — 2026-11-27
 
 The database stays at v37 when upgrading from 0.21.0–0.21.2. A server restart ends open terminal sessions.
