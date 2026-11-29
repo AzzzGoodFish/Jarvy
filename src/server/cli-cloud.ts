@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import type { CloudStorageConfig } from "./shared/cloud-storage.js";
 import { resolveCloudConfig, type CloudFlagInput } from "./infra/cloud/config.js";
 import { CloudSync, restoreFromCloud } from "./infra/cloud/sync.js";
-import { runningDaemon } from "./daemon.js";
+import { runningDaemon } from "../common/daemon.js";
 
 /** Cloud storage CLI helpers (`--storage*`, `--recovery-key`, `--takeover`, `backup`, `restore`) for `jarvy server` (A107). */
 

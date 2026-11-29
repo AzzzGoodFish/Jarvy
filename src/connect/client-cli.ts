@@ -2,26 +2,31 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { DEVICE_ENROLL_PATH } from "../contract/device.js";
 import { call, Connector, fetchRoot, findShells, type Status, type Trust } from "./connector.js";
 import { SandboxHost } from "./sandbox-host.js";
-import { ClientAutoUpdater } from "./updater.js";
+import { ClientAutoUpdater, clientCurrentVersion } from "./updater.js";
 
-/** Shared client node CLI core (A96, A106): used by `jarvy client <login|start|stop|run|status|logout>`
- * and the standalone zero-install `connector.mjs` bundle. */
-const VERSION = "connector-1";
+/** Compute-node runtime core for standalone `jarvy-node` (A96, A108, A110, A115):
+ * pairs via single-use pairing token (`join`) or interactive sign-in (`login`), always hosts
+ * Docker/KVM sandboxes for the compute pool, and allows grant-gated host access. */
 
 export interface SavedClientConfig {
   server: string;
   token: string;
   ca: string | null;
   name: string;
+  sandboxImage?: string;
+  maxContainers?: number;
+  idlePauseMin?: number;
+  idleReclaimMin?: number;
 }
 
-export function defaultClientConfigDir(): string {
-  if (process.env.JARVY_CLIENT_DIR) return resolve(process.env.JARVY_CLIENT_DIR);
+export function defaultNodeConfigDir(): string {
+  if (process.env.JARVY_NODE_DIR) return resolve(process.env.JARVY_NODE_DIR);
   return process.platform === "win32"
-    ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Jarvy", "client")
-    : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "jarvy-client");
+    ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Jarvy", "node")
+    : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "jarvy-node");
 }
 
 export const clientConfigFile = (dir: string) => join(resolve(dir), "device.json");
@@ -32,6 +37,11 @@ export async function loadClientConfig(dir: string): Promise<SavedClientConfig |
     .catch(() => null);
 }
 
+export async function saveClientConfig(dir: string, saved: SavedClientConfig): Promise<void> {
+  await mkdir(resolve(dir), { recursive: true, mode: 0o700 });
+  await writeFile(clientConfigFile(dir), JSON.stringify(saved, null, 2), { mode: 0o600 });
+}
+
 export async function removeClientConfig(dir: string): Promise<boolean> {
   const existing = await loadClientConfig(dir);
   if (!existing) return false;
@@ -39,10 +49,66 @@ export async function removeClientConfig(dir: string): Promise<boolean> {
   return true;
 }
 
-/** First-run pairing: verifies Jarvy's self-signed root certificate (if any), signs in as the owner,
+const normalizeFp = (value: string) => value.trim().toUpperCase();
+
+/** Zero-password pairing using a platform-issued single-use token (`jarvy-node join`, A111, A115). */
+export async function enrollClient(
+  dir: string,
+  options: {
+    server: string;
+    token: string;
+    fingerprint?: string;
+    name?: string;
+    sandboxImage?: string;
+    maxContainers?: number;
+    idlePauseMin?: number;
+    idleReclaimMin?: number;
+  },
+): Promise<SavedClientConfig> {
+  const server = new URL(options.server).origin;
+  const deviceName = options.name?.trim() || hostname();
+  let trust: Trust = { ca: null };
+  if (new URL(server).protocol === "https:") {
+    const root = await fetchRoot(server);
+    if (root) {
+      const expected = options.fingerprint ? normalizeFp(options.fingerprint) : "";
+      if (!expected) {
+        throw new Error(`Server uses a self-signed root certificate (SHA-256 ${root.fingerprint}). Pass --fingerprint <sha256> to verify it.`);
+      }
+      if (normalizeFp(root.fingerprint) !== expected) {
+        throw new Error(`Root certificate fingerprint mismatch (expected ${expected}, got ${root.fingerprint})`);
+      }
+      trust = { ca: root.pem };
+    }
+  }
+  const res = await call(server, trust, "POST", DEVICE_ENROLL_PATH, {
+    body: JSON.stringify({ token: options.token, name: deviceName }),
+  });
+  if (res.status !== 201) {
+    let reason = res.body.toString("utf8").slice(0, 200);
+    try { reason = (JSON.parse(reason) as { error?: string; message?: string }).error ?? reason; } catch { /* ignore */ }
+    throw new Error(`Enrollment failed (${res.status}): ${reason}`);
+  }
+  const { device, token } = JSON.parse(res.body.toString("utf8")) as { device: { name: string }; token: string };
+  const saved: SavedClientConfig = {
+    server,
+    token,
+    ca: trust.ca,
+    name: device.name,
+    ...(options.sandboxImage ? { sandboxImage: options.sandboxImage } : {}),
+    ...(options.maxContainers ? { maxContainers: options.maxContainers } : {}),
+    ...(options.idlePauseMin ? { idlePauseMin: options.idlePauseMin } : {}),
+    ...(options.idleReclaimMin ? { idleReclaimMin: options.idleReclaimMin } : {}),
+  };
+  await saveClientConfig(dir, saved);
+  console.log(`Enrolled as "${device.name}" (${server}).`);
+  return saved;
+}
+
+/** Interactive pairing fallback: verifies Jarvy's self-signed root certificate (if any), signs in as the owner,
  * registers this computer via `POST /api/environments/devices`, and persists `device.json` (0600). */
 export async function pairClient(dir: string, serverInput: string, name?: string): Promise<SavedClientConfig> {
-  if (!process.stdin.isTTY) throw new Error("Pairing requires an interactive terminal; run `jarvy client login <server-url>` interactively.");
+  if (!process.stdin.isTTY) throw new Error("Interactive login requires a TTY; use `jarvy-node join <server-url> --token <token>` instead.");
   const server = new URL(serverInput).origin;
   const deviceName = name?.trim() || hostname();
   const ask = prompter();
@@ -52,7 +118,7 @@ export async function pairClient(dir: string, serverInput: string, name?: string
       const root = await fetchRoot(server);
       if (root) {
         console.log(`Jarvy's root certificate: SHA-256 ${root.fingerprint}`);
-        console.log("Check that it matches the fingerprint in Jarvy's Settings › 网络 (Network).");
+        console.log("Check that it matches the fingerprint in Jarvy's Settings › Network.");
         if (!/^y(es)?$/i.test((await ask.line("Does it match? (y/N) ")).trim())) {
           throw new Error("Not connected: the certificate wasn't confirmed");
         }
@@ -77,15 +143,13 @@ export async function pairClient(dir: string, serverInput: string, name?: string
     try {
       created = await call(server, trust, "POST", "/api/environments/devices", { headers: { Cookie: cookie }, body: JSON.stringify({ name: deviceName }) });
     } finally {
-      // End the temporary owner sign-in session so CLI pairing does not leave an orphaned 7-day session (F15).
       if (cookie) await call(server, trust, "POST", "/api/logout", { headers: { Cookie: cookie } }).catch(() => {});
     }
-    if (created.status !== 201) throw new Error(`Couldn't register this computer (${created.status}): ${created.body.toString().slice(0, 200)}`);
+    if (created.status !== 201) throw new Error(`Couldn't register this node (${created.status}): ${created.body.toString().slice(0, 200)}`);
     const { device, token } = JSON.parse(created.body.toString()) as { device: { name: string }; token: string };
     const saved: SavedClientConfig = { server, token, ca: trust.ca, name: device.name };
-    await mkdir(resolve(dir), { recursive: true, mode: 0o700 });
-    await writeFile(clientConfigFile(dir), JSON.stringify(saved, null, 2), { mode: 0o600 });
-    console.log(`Registered as "${device.name}" (${server}). Grant it to a Bot on Jarvy's Environments page to let the Bot work here.`);
+    await saveClientConfig(dir, saved);
+    console.log(`Registered as "${device.name}" (${server}).`);
     return saved;
   } catch (error) {
     ask.close();
@@ -100,7 +164,7 @@ export async function ensureClientPaired(
   const existing = options.reset ? null : await loadClientConfig(dir);
   const targetServer = options.server ? new URL(options.server).origin : existing?.server;
   if (!targetServer) {
-    throw new Error("No Jarvy server configured. Run: jarvy client login <server-url>");
+    throw new Error("No Jarvy server configured. Run: jarvy-node join <server-url> --token <token>");
   }
   if (!existing || existing.server !== targetServer) {
     return pairClient(dir, targetServer, options.name);
@@ -109,8 +173,6 @@ export async function ensureClientPaired(
 }
 
 export interface SandboxCliOptions {
-  enabled: boolean;
-  sandboxOnly?: boolean;
   image?: string;
   maxContainers?: number;
   idlePauseMs?: number;
@@ -123,13 +185,11 @@ export interface RunClientOptions {
   sandbox?: SandboxCliOptions;
   /** Enables automatic idle self-update & graceful restart (default true, A113). */
   autoUpdate?: boolean;
-  /** Called once the connector loop is running (and either online or after the initial connect grace window). */
   onReady?: (meta: { url: string; name: string }) => void;
-  /** Called on graceful shutdown right before exit. */
   onStop?: () => void;
 }
 
-/** Runs the outbound WebSocket client node in the foreground until SIGINT/SIGTERM. */
+/** Runs the outbound WebSocket compute node in the foreground until SIGINT/SIGTERM. */
 export async function runClientForeground(options: RunClientOptions): Promise<void> {
   const { dir, saved } = options;
   const shells = findShells();
@@ -146,23 +206,25 @@ export async function runClientForeground(options: RunClientOptions): Promise<vo
   readyTimer.unref();
 
   let connector!: Connector;
-  const sandboxHost = options.sandbox?.enabled
-    ? new SandboxHost({
-      baseDir: resolve(dir),
-      image: options.sandbox.image,
-      maxContainers: options.sandbox.maxContainers,
-      idlePauseMs: options.sandbox.idlePauseMs,
-      idleReclaimMs: options.sandbox.idleReclaimMs,
-      onStateChanged: () => connector?.notifySandboxState(),
-    })
-    : undefined;
-  if (sandboxHost) {
-    const role = options.sandbox!.sandboxOnly ? "sandbox-only (host access disabled)" : "sandbox + host";
-    console.log(`Sandbox compute mode: ${role} (max=${options.sandbox!.maxContainers ?? 8}${options.sandbox!.image ? `, image=${options.sandbox!.image}` : ""})`);
-  }
+  const image = options.sandbox?.image ?? saved.sandboxImage;
+  const maxContainers = options.sandbox?.maxContainers ?? saved.maxContainers;
+  const idlePauseMs = options.sandbox?.idlePauseMs ?? (saved.idlePauseMin ? saved.idlePauseMin * 60_000 : undefined);
+  const idleReclaimMs = options.sandbox?.idleReclaimMs ?? (saved.idleReclaimMin ? saved.idleReclaimMin * 60_000 : undefined);
+
+  const sandboxHost = new SandboxHost({
+    baseDir: resolve(dir),
+    image,
+    maxContainers,
+    idlePauseMs,
+    idleReclaimMs,
+    onStateChanged: () => connector?.notifySandboxState(),
+  });
+  console.log(`Compute node ready (max=${maxContainers ?? 8}${image ? `, image=${image}` : ""})`);
 
   let input: ReturnType<typeof createInterface> | null = null;
-  const autoUpdateEnabled = options.autoUpdate !== false && process.env.JARVY_CLIENT_NO_AUTO_UPDATE !== "1";
+  const autoUpdateEnabled = options.autoUpdate !== false
+    && process.env.JARVY_NODE_NO_AUTO_UPDATE !== "1"
+    && process.env.JARVY_CLIENT_NO_AUTO_UPDATE !== "1";
   const updater = autoUpdateEnabled
     ? new ClientAutoUpdater({
       server: saved.server,
@@ -178,19 +240,19 @@ export async function runClientForeground(options: RunClientOptions): Promise<vo
     })
     : null;
 
+  const ver = clientCurrentVersion();
   connector = new Connector({
     server: saved.server,
     token: saved.token,
     trust: { ca: saved.ca },
     cache: join(resolve(dir), "daemon"),
-    client: VERSION,
+    client: ver !== "0.0.0" ? `jarvy-node-${ver}` : "jarvy-node-1",
     sandboxHost,
-    disableHost: Boolean(options.sandbox?.sandboxOnly),
     onStatus: status => {
       console.log(`[${new Date().toLocaleTimeString()}] ${describeStatus(status)}`);
       if (status.state === "online" || status.state === "unpaired" || status.state === "outdated") signalOnce();
     },
-    onServerVersion: ver => updater?.notifyServerVersion(ver),
+    onServerVersion: serverVer => updater?.notifyServerVersion(serverVer),
     log: text => { if (process.env.JARVY_CONNECTOR_DEBUG) console.error(text); },
   });
   updater?.start();
@@ -231,8 +293,8 @@ function describeStatus(status: Status): string {
     case "connecting": return "Connecting…";
     case "online": return `Connected as "${status.name}"${status.working.length ? `; working here: ${status.working.join(", ")}` : ""}`;
     case "offline": return `${status.reason}${status.retryIn ? `; trying again in ${Math.round(status.retryIn / 1000)} s` : ""}`;
-    case "unpaired": return "This computer was unpaired in Jarvy. Run `jarvy client login <server-url>` to pair it again.";
-    case "outdated": return `This client is too old for this Jarvy (protocol ${status.protocol}); update @goodfish/jarvy.`;
+    case "unpaired": return "This node was unpaired in Jarvy. Run `jarvy-node join <server-url> --token <token>` to pair it again.";
+    case "outdated": return `This jarvy-node is too old for this Jarvy (protocol ${status.protocol}); run \`jarvy-node update\`.`;
   }
 }
 

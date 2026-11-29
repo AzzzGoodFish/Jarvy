@@ -8,7 +8,7 @@ import {
   defineDomain, domainIp, domainMac, domainState, domainXml, ensurePool, ensureVmNetwork, execCmd,
   libvirtProblem, qemuMemory, randomMac, shutdownDomain, startDomain, undefineDomain, updateDomainSize,
   virsh, volAllocation, volCreateQcow2, volDelete, volExists, volList, volPath, volUploadFile, type VmNetwork,
-} from "../server/infra/env/libvirt.js";
+} from "../common/libvirt.js";
 
 /** Compute-node KVM/libvirt VM manager for `jarvy client --sandbox` (A110).
  * Runs full Linux VM sandboxes on physical compute nodes with KVM/libvirt, reuses existing local Jarvy VM

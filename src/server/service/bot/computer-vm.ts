@@ -9,7 +9,7 @@ import {
   defineDomain, domainIp, domainMac, domainState, domainStates, domainXml, ensurePool, ensureVmNetwork,
   libvirtProblem, networkLeases, qemuMemory, randomMac, shutdownDomain, startDomain, undefineDomain, updateDomainSize,
   volAllocation, volCreateQcow2, volDelete, volExists, volPath, volUploadFile, type VmNetwork,
-} from "../../infra/env/libvirt.js";
+} from "../../../common/libvirt.js";
 import { clearRuntime, generateKey, publicKeyOf, type SshAccess } from "../../infra/env/ssh.js";
 import { buildVmTemplate, vmTemplateTag } from "../../infra/env/vm-template.js";
 import {

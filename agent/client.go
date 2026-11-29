@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,7 +142,8 @@ func ensureDaemon(cfg *DeviceConfig, configDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
+	hasher := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(f, hasher), resp.Body); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmpPath)
 		return "", err
@@ -148,6 +151,12 @@ func ensureDaemon(cfg *DeviceConfig, configDir string) (string, error) {
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmpPath)
 		return "", err
+	}
+	expectedSha := strings.ToLower(strings.TrimSpace(resp.Header.Get("X-Daemon-Sha256")))
+	actualSha := hex.EncodeToString(hasher.Sum(nil))
+	if expectedSha != "" && actualSha != expectedSha {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("daemon checksum mismatch: expected %s, got %s", expectedSha, actualSha)
 	}
 	if err := os.Chmod(tmpPath, 0o755); err != nil {
 		_ = os.Remove(tmpPath)
@@ -157,8 +166,8 @@ func ensureDaemon(cfg *DeviceConfig, configDir string) (string, error) {
 		_ = os.Remove(tmpPath)
 		return "", err
 	}
-	if sha := strings.TrimSpace(resp.Header.Get("X-Daemon-Sha256")); sha != "" {
-		_ = os.WriteFile(shaPath, []byte(sha+"\n"), 0o600)
+	if expectedSha != "" {
+		_ = os.WriteFile(shaPath, []byte(expectedSha+"\n"), 0o600)
 	}
 	return binPath, nil
 }

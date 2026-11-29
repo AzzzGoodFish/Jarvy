@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-/** Generic background daemon lifecycle shared by `jarvy server start|stop|status` and `jarvy client start|stop|status` (A27, A106).
+/** Generic background daemon lifecycle shared by `jarvy server` and `jarvy-node` (A27, A106, A115).
  * Tracks PID + Linux process start time (`/proc/<pid>/stat` field 22) to prevent signalling a reused PID after a crash. */
 export interface PidRecord {
   pid: number;
@@ -17,6 +17,8 @@ export interface DaemonFiles {
   pidFile: string;
   logFile: string;
   label: string;
+  /** Prefix stripped when extracting the last fatal error line from `logFile` (default `"Jarvy: "`). */
+  logPrefix?: string;
 }
 
 export const daemonPidPath = (dir: string, pidFile: string) => join(resolve(dir), pidFile);
@@ -85,10 +87,11 @@ export function startDaemon(
     stdio: ["ignore", log, log, "ipc"],
   });
   closeSync(log);
+  const prefix = files.logPrefix ?? "Jarvy: ";
   return new Promise((resolvePromise, reject) => {
     child.once("error", reject);
     child.once("exit", code => reject(new Error(
-      `${lastLogLine(files.dir, files.logFile) ?? `${files.label} exited during startup (code ${code ?? "signal"})`}; see ${daemonLogPath(files.dir, files.logFile)}`,
+      `${lastLogLine(files.dir, files.logFile, prefix) ?? `${files.label} exited during startup (code ${code ?? "signal"})`}; see ${daemonLogPath(files.dir, files.logFile)}`,
     )));
     child.once("message", message => {
       const ready = message as { type?: string; url?: string; name?: string };
@@ -101,11 +104,11 @@ export function startDaemon(
   });
 }
 
-function lastLogLine(dir: string, logFile: string): string | null {
+function lastLogLine(dir: string, logFile: string, prefix: string): string | null {
   try {
     return readFileSync(daemonLogPath(dir, logFile), "utf8")
       .slice(-4000).trim().split("\n").reverse()
-      .find(line => line.startsWith("Jarvy: "))?.slice(7) ?? null;
+      .find(line => line.startsWith(prefix))?.slice(prefix.length) ?? null;
   } catch {
     return null;
   }

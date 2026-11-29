@@ -27,7 +27,7 @@ Run everything on one machine, or split Jarvy across a stateless control plane, 
 </p>
 
 - **Control Plane (`jarvy server`)** — Local SQLite or stateless VPS paired with client-side AES-256-GCM S3 sync & single-writer lease.
-- **Compute Pool (`jarvy client --sandbox`)** — Remote Docker containers & KVM VMs over outbound WSS, syncing workspaces directly to S3 via pre-signed URLs.
+- **Compute Pool (`jarvy-node`)** — Standalone zero-dependency CLI (`@goodfish/jarvy-node`) hosting remote Docker containers & KVM VMs over outbound WSS, syncing workspaces directly to S3 via pre-signed URLs.
 - **Zero-Node Hosts (`jarvy-agent`)** — ~5.5 MB Go binary for Linux, macOS, and Windows with one-time pairing tokens.
 
 ## Highlights
@@ -52,7 +52,8 @@ Requires Node.js 24 (22.19+ works). Docker is optional.
 npm install -g @goodfish/jarvy
 jarvy server init                      # set owner username & password
 jarvy server start                     # start control plane (http://127.0.0.1:8080)
-jarvy client start --sandbox <url>     # optional: attach a remote Docker/KVM compute node
+npm install -g @goodfish/jarvy-node    # optional: standalone Docker/KVM compute node CLI
+jarvy-node join <url> --token <token>  # join using a one-time token from Environments → Add
 ```
 
 Open `http://127.0.0.1:8080`, add a model provider in **Settings**, and talk to your first Bot (**Jarvy**). To pair a lightweight machine without Node, open **Environments → Add → Desktop / Host** to copy a one-time `jarvy-agent` command.
@@ -67,14 +68,14 @@ Open `http://127.0.0.1:8080`, add a model provider in **Settings**, and talk to 
 | `jarvy server status` / `update` | Inspect status/cloud sync or upgrade (`--check`). |
 | `jarvy server backup` / `restore` | On-demand encrypted S3 backup or restore (`--storage`, `--recovery-key`). |
 | `jarvy server reset-2fa` | Disable TOTP 2FA locally (emergency recovery). |
-| `jarvy client login <url>` / `logout` | Pair or unpair a compute node (TLS cert verification + token). |
-| `jarvy client start` / `stop` / `run` | Run or stop the compute node (running sandboxes stay alive). |
-| `jarvy client status` / `update` | Inspect node status or upgrade (`--check`). |
+| `jarvy-node join <url> --token <tok>` / `logout` | Pair or unpair a compute node (one-time token + TLS cert verification). |
+| `jarvy-node start` / `stop` / `run` | Run or stop the compute node (aliases: `on` / `off`; running sandboxes stay alive). |
+| `jarvy-node status` / `logs` / `update` | Inspect node status, tail logs, or upgrade (`--check`). |
 | `jarvy-agent on` / `off` / `status` / `logs` / `update` | Manage a zero-Node Go host agent. |
 
 **Server flags:** `--host` (default `127.0.0.1`; non-loopback serves HTTPS), `--port` (`8080`), `--data-dir` (`~/.jarvy` / `JARVY_DATA_DIR`), `--storage <s3://...>`, `--tls-only`, `--no-web`, `--local-web-port <port>`, `--trust-proxy`.
 
-**Client flags:** `--name`, `--config-dir` (`~/.config/jarvy-client` / `JARVY_CLIENT_DIR`), `--sandbox`, `--sandbox-only`, `--sandbox-image`, `--max-sandboxes`, `--idle-pause-min`, `--idle-reclaim-min`, `--no-auto-update`, `--reset`.
+**Compute node flags (`jarvy-node`):** `--name`, `--config-dir` (`~/.config/jarvy-node` / `JARVY_NODE_DIR`), `--sandbox-image`, `--max-sandboxes`, `--idle-pause-min`, `--idle-reclaim-min`, `--no-auto-update`, `--reset`.
 
 </details>
 

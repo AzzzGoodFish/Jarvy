@@ -5,7 +5,7 @@ import { cpus, totalmem } from "node:os";
 import { join } from "node:path";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import type { VmProblemReason } from "../../../contract/environment.js";
+import type { VmProblemReason } from "../contract/environment.js";
 
 /** Standalone copies of Capacity and ContainerState so `src/connect/vm-host.ts` (and the Electron desktop client
  * type-check) never transitively pull in `docker.ts` or `@earendil-works/pi-env`. */

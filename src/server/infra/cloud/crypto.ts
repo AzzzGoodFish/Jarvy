@@ -1,11 +1,11 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, scryptSync } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { createGzip, gunzipSync, gzip, gzipSync } from "node:zlib";
 import { promisify } from "node:util";
 
 const gzipAsync = promisify(gzip);
 
-/** Client-side AES-256-GCM envelope encryption for cloud storage objects (A107).
+/** Client-side AES-256-GCM envelope encryption for cloud storage objects (A107/A116).
  * Wire format: `[4B magic "JVY1"] [1B flags: bit0=gzip] [12B IV] [ciphertext] [16B GCM auth tag]`.
  * Associated data (AAD) binds each ciphertext strictly to its S3 object key (`jarvy-cloud:v1:<key>`). */
 
@@ -16,6 +16,24 @@ const TAG_BYTES = 16;
 const HEADER_BYTES = MAGIC.length + 1 + IV_BYTES;
 const VERIFY_TEXT = "jarvy-cloud-vault-v1";
 const KEY_PREFIX = "jarvy:v1:";
+const MAX_GUNZIP_BYTES = 512 * 1024 * 1024;
+const SAFE_ID_RE = /^[A-Za-z0-9-]+$/;
+const SHA256_RE = /^[a-f0-9]{64}$/i;
+
+export function isSafeCloudId(value: string): boolean {
+  return value.length > 0 && value.length <= 128 && SAFE_ID_RE.test(value);
+}
+
+export function isValidSha256(value: string): boolean {
+  return SHA256_RE.test(value);
+}
+
+/** Derives a Bot-scoped 256-bit AES workspace key via HKDF-SHA256 so remote compute nodes NEVER receive the
+ * global cloud vault encryption key protecting `meta/master-key.enc`, `jarvy.db`, or other Bots (P0 #3). */
+export function deriveBotWorkspaceKey(masterCloudKey: Buffer, botId: string): Buffer {
+  if (!isSafeCloudId(botId)) throw new Error(`Invalid botId for workspace key derivation: ${botId}`);
+  return Buffer.from(hkdfSync("sha256", masterCloudKey, Buffer.from("jarvy-cloud-workspace-v2", "utf8"), Buffer.from(`bot:${botId}`, "utf8"), 32));
+}
 
 export interface CloudVaultMeta {
   version: 1;
@@ -161,6 +179,9 @@ export function decryptEnvelope(envelope: Buffer, key: Buffer, objectKey: string
     throw new Error(`Corrupt cloud envelope for ${objectKey}`);
   }
   const flags = envelope[MAGIC.length]!;
+  if ((flags & ~FLAG_GZIP) !== 0) {
+    throw new Error(`Unsupported cloud envelope flags (${flags}) for ${objectKey}`);
+  }
   const iv = envelope.subarray(MAGIC.length + 1, HEADER_BYTES);
   const tag = envelope.subarray(envelope.length - TAG_BYTES);
   const ciphertext = envelope.subarray(HEADER_BYTES, envelope.length - TAG_BYTES);
@@ -168,5 +189,5 @@ export function decryptEnvelope(envelope: Buffer, key: Buffer, objectKey: string
   decipher.setAAD(Buffer.from(`jarvy-cloud:v1:${objectKey}`, "utf8"));
   decipher.setAuthTag(tag);
   const payload = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-  return (flags & FLAG_GZIP) ? gunzipSync(payload) : payload;
+  return (flags & FLAG_GZIP) ? gunzipSync(payload, { maxOutputLength: MAX_GUNZIP_BYTES }) : payload;
 }

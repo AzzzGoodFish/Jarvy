@@ -107,6 +107,17 @@ export class PublishedListeners {
     if (bot) return { bot };
     return redirectsToHttps(request, this.tls, () => connection.allowHttp()) ? "redirect" : null;
   }
+  private isSameOrigin(request: IncomingMessage): boolean {
+    const origin = request.headers.origin;
+    if (!origin) return true;
+    const secure = isEncryptedRequest(request, Boolean(this.options.trustProxy));
+    try {
+      const parsed = new URL(origin);
+      return parsed.host === request.headers.host && parsed.protocol === (secure ? "https:" : "http:");
+    } catch {
+      return false;
+    }
+  }
   private async serve(hostPort: number, request: IncomingMessage, response: ServerResponse): Promise<void> {
     const caller = await this.caller(request);
     if (caller === "redirect") { redirectToHttps(request, response); return; }
@@ -119,6 +130,11 @@ export class PublishedListeners {
         return;
       }
       this.page(request, response, "signin");
+      return;
+    }
+    const method = (request.method ?? "GET").toUpperCase();
+    if ("owner" in caller && method !== "GET" && method !== "HEAD" && !this.isSameOrigin(request)) {
+      response.writeHead(403, { "Content-Type": "text/plain", "Cache-Control": "no-store" }).end("Origin not allowed");
       return;
     }
     const target = await this.services.bots.ports.target(hostPort);
@@ -137,6 +153,10 @@ export class PublishedListeners {
         return;
       }
       refuse("401 Unauthorized");
+      return;
+    }
+    if ("owner" in caller && !this.isSameOrigin(request)) {
+      refuse("403 Forbidden");
       return;
     }
     const target = await this.services.bots.ports.target(hostPort);

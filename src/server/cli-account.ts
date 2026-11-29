@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline/promises";
 import { Application } from "./application.js";
-import { runningDaemon } from "./daemon.js";
+import { runningDaemon } from "../common/daemon.js";
 import type { Store } from "./infra/storage/store.js";
 
 /** Interactive account setup and emergency CLI credential recovery commands (A115). */

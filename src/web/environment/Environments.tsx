@@ -9,8 +9,9 @@ import { BotPorts } from "../ports/BotPorts";
 import { ColumnHeader } from "../components/column-header";
 import { t } from "../i18n";
 import { BotEnvironment, STATE } from "./BotEnvironment";
-import { allowsHostAccess, isComputeNode } from "./device-roles";
-import { DeviceConnect, DeviceDetail, deviceState, deviceSystem } from "./DeviceDetail";
+import { isComputeNode } from "./device-roles";
+import { DeviceConnect } from "./DeviceConnect";
+import { DeviceDetail, deviceState, deviceSystem } from "./DeviceDetail";
 import { EnvironmentFiles } from "./EnvironmentFiles";
 import { EnvironmentHero } from "./EnvironmentHero";
 import {
@@ -163,10 +164,8 @@ export function Environments({ active, bots, statuses, adding, terminalVersion =
     return list;
   }, [device]);
 
-  const deviceSupportsHost = device ? allowsHostAccess(device) : true;
-  const effectiveTab: DetailTab = !deviceSupportsHost ? "overview" : tab;
-  const showTerminal = !adding && !!selectedEnvId && effectiveTab === "terminal";
-  const showFiles = !adding && !!selectedEnvId && effectiveTab === "files";
+  const showTerminal = !adding && !!selectedEnvId && tab === "terminal";
+  const showFiles = !adding && !!selectedEnvId && tab === "files";
 
   const refreshBot = () => {
     if (!bot) return;
@@ -249,12 +248,12 @@ export function Environments({ active, bots, statuses, adding, terminalVersion =
         </>}
         title={collapsed && !adding && headerKind ? "" : headerTitle}
         sub={collapsed && !adding ? undefined : headerSub}
-        actions={!adding && selectedEnvId && deviceSupportsHost ? <div className="jv-seg jv-envs-tabs" role="radiogroup" aria-label={t("rail.environments")}>
-          <button type="button" role="radio" aria-checked={effectiveTab === "overview"} onClick={() => switchTab("overview")}>{t("envs.tabOverview")}</button>
-          <button type="button" role="radio" aria-checked={effectiveTab === "terminal"} onClick={() => switchTab("terminal")}>
+        actions={!adding && selectedEnvId ? <div className="jv-seg jv-envs-tabs" role="radiogroup" aria-label={t("rail.environments")}>
+          <button type="button" role="radio" aria-checked={tab === "overview"} onClick={() => switchTab("overview")}>{t("envs.tabOverview")}</button>
+          <button type="button" role="radio" aria-checked={tab === "terminal"} onClick={() => switchTab("terminal")}>
             {t("envs.tabTerminal")}{selectedRunning > 0 && <span className="jv-envs-tab-count">{selectedRunning}</span>}
           </button>
-          <button type="button" role="radio" aria-checked={effectiveTab === "files"} onClick={() => switchTab("files")}>{t(bot ? "envs.tabWorkspace" : "envs.tabFiles")}</button>
+          <button type="button" role="radio" aria-checked={tab === "files"} onClick={() => switchTab("files")}>{t(bot ? "envs.tabWorkspace" : "envs.tabFiles")}</button>
         </div> : undefined}/>
 
       <div className="jv-envs-content">
@@ -278,7 +277,7 @@ export function Environments({ active, bots, statuses, adding, terminalVersion =
             {!adding && <EnvironmentHero device={device} machine={machine} bot={bot} here={here} statuses={statuses}
               runningTerminals={selectedRunning}
               onOpenTerminal={() => switchTab("terminal")} onBrowseFiles={() => switchTab("files")}/>}
-            {adding && addMode !== "ssh" ? <DeviceConnect mode={addMode}/>
+            {adding && addMode !== "ssh" ? <DeviceConnect key={addMode} mode={addMode}/>
               : adding ? <MachineForm onCancel={() => { onAdding(false); setOpen(false); }} onSaved={saved => {
                 setMachines(list => [...(list ?? []), saved]); pick({ kind: "machine", id: saved.id });
               }}/>

@@ -176,131 +176,20 @@ export function resolveAgentBinary(
   return null;
 }
 
-/** POSIX sh one-line installer served at `GET /api/devices/install.sh` (A111). */
-export function renderInstallSh(): string {
-  return `#!/bin/sh
-set -eu
-
-SERVER=""
-TOKEN=""
-FINGERPRINT=""
-for arg in "$@"; do
-  case "$arg" in
-    --server=*) SERVER="\${arg#--server=}" ;;
-    --token=*) TOKEN="\${arg#--token=}" ;;
-    --fingerprint=*) FINGERPRINT="\${arg#--fingerprint=}" ;;
-  esac
-done
-if [ -z "$SERVER" ]; then
-  PREV=""
-  for arg in "$@"; do
-    if [ "$PREV" = "--server" ]; then SERVER="$arg"; break; fi
-    PREV="$arg"
-  done
-fi
-if [ -z "$TOKEN" ]; then
-  PREV=""
-  for arg in "$@"; do
-    if [ "$PREV" = "--token" ]; then TOKEN="$arg"; break; fi
-    PREV="$arg"
-  done
-fi
-if [ -z "$FINGERPRINT" ]; then
-  PREV=""
-  for arg in "$@"; do
-    if [ "$PREV" = "--fingerprint" ]; then FINGERPRINT="$arg"; break; fi
-    PREV="$arg"
-  done
-fi
-if [ -z "$SERVER" ]; then
-  for arg in "$@"; do
-    case "$arg" in
-      http://*|https://*) SERVER="$arg"; break ;;
-    esac
-  done
-fi
-if [ -z "$SERVER" ]; then
-  echo "jarvy-agent install: missing --server <url>" >&2
-  exit 1
-fi
-SERVER="\${SERVER%/}"
-
-OS_RAW="$(uname -s)"
-ARCH_RAW="$(uname -m)"
-case "$OS_RAW" in
-  Linux) PLATFORM="linux" ;;
-  Darwin) PLATFORM="darwin" ;;
-  *) echo "Unsupported OS: $OS_RAW" >&2; exit 1 ;;
-esac
-case "$ARCH_RAW" in
-  x86_64|amd64) ARCH="x64" ;;
-  aarch64|arm64) ARCH="arm64" ;;
-  *) echo "Unsupported CPU architecture: $ARCH_RAW" >&2; exit 1 ;;
-esac
-
-if [ -w /usr/local/bin ]; then
-  BIN_DIR="/usr/local/bin"
-else
-  BIN_DIR="\${HOME}/.local/bin"
-  mkdir -p "$BIN_DIR"
-fi
-DEST="\${BIN_DIR}/jarvy-agent"
-TMP="\${DEST}.part.$$"
-
-CURL_FLAGS="-fsSL"
-case "$SERVER" in
-  https://*)
-    if [ -n "$FINGERPRINT" ]; then CURL_FLAGS="-kfsSL"; fi
-    ;;
-esac
-
-echo "Downloading jarvy-agent (\${PLATFORM}/\${ARCH}) -> \${DEST}..."
-TOKEN_QS=""
-if [ -n "$TOKEN" ]; then TOKEN_QS="&token=\${TOKEN}"; fi
-curl $CURL_FLAGS "\${SERVER}/api/devices/agent?platform=\${PLATFORM}&arch=\${ARCH}\${TOKEN_QS}" -o "$TMP"
-chmod 755 "$TMP"
-mv -f "$TMP" "$DEST"
-
-case ":\${PATH}:" in
-  *":\${BIN_DIR}:"*) ;;
-  *) echo "Tip: add \${BIN_DIR} to your PATH to run 'jarvy-agent on / off / status' directly." ;;
-esac
-
-exec "$DEST" join "$@"
-`;
+/** Resolves the bundled standalone `jarvy-node.mjs` CLI beside the server bundle (A115), or null when not built yet. */
+export function resolveNodeBundle(): { path: string; size: number; sha256: string; version: string; open: () => NodeJS.ReadableStream } | null {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    resolve(here, "./jarvy-node.mjs"),                  // bundled dist/server/cli.js -> dist/server/jarvy-node.mjs
+    resolve(here, "../../../../dist/server/jarvy-node.mjs"), // running from src/server/service/bot/
+  ];
+  for (const path of candidates) {
+    if (!existsSync(path)) continue;
+    const st = statSync(path);
+    const sha256 = agentFileSha256(path, st.mtimeMs, st.size);
+    return { path, size: st.size, sha256, version: currentJarvyVersion(), open: () => createReadStream(path) };
+  }
+  return null;
 }
 
-/** Windows PowerShell one-line installer served at `GET /api/devices/install.ps1` (A111). */
-export function renderInstallPs1(): string {
-  return `param(
-  [Parameter(Mandatory=$true)][string]$Server,
-  [Parameter(Mandatory=$true)][string]$Token,
-  [string]$Fingerprint = "",
-  [string]$Name = ""
-)
-$ErrorActionPreference = "Stop"
-$Server = $Server.TrimEnd("/")
-$BinDir = Join-Path $env:LOCALAPPDATA "Jarvy\\bin"
-New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-$Dest = Join-Path $BinDir "jarvy-agent.exe"
-$Tmp = "$Dest.part"
-
-$CurlArgs = @("-fsSL")
-if ($Server.StartsWith("https://") -and $Fingerprint) { $CurlArgs = @("-kfsSL") }
-Write-Host "Downloading jarvy-agent (win32/x64) -> $Dest..."
-& curl.exe @CurlArgs "$Server/api/devices/agent?platform=win32&arch=x64&token=$Token" -o $Tmp
-Move-Item -Force $Tmp $Dest
-
-$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-if (-not $UserPath -or -not ($UserPath.Split(";") -contains $BinDir)) {
-  $NextPath = if ($UserPath) { "$UserPath;$BinDir" } else { $BinDir }
-  [Environment]::SetEnvironmentVariable("Path", $NextPath, "User")
-  $env:Path = "$env:Path;$BinDir"
-}
-
-$JoinArgs = @("join", "--server", $Server, "--token", $Token)
-if ($Fingerprint) { $JoinArgs += @("--fingerprint", $Fingerprint) }
-if ($Name) { $JoinArgs += @("--name", $Name) }
-& $Dest @JoinArgs
-`;
-}
+export { renderInstallNodeSh, renderInstallPs1, renderInstallSh } from "./device-installers.js";

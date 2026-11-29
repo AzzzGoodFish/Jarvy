@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import type { CloudStorageConfig } from "../../shared/cloud-storage.js";
 import { DATABASE_FILENAME } from "../storage/store.js";
 import { keyDirectory } from "../vault/master-key.js";
-import { decryptEnvelope, openVaultMeta, type CloudVaultMeta } from "./crypto.js";
+import { decryptEnvelope, isSafeCloudId, openVaultMeta, type CloudVaultMeta } from "./crypto.js";
 import { S3Client } from "./s3-client.js";
 import { restoreWorkspaceDown } from "./workspace-sync.js";
 
@@ -39,6 +39,8 @@ export interface LocalSyncMarker {
   updatedAt: number;
 }
 
+const SAFE_SESSION_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
+
 /** Restores `<config>/jarvy/<installationId>.key` from `meta/master-key.enc` if absent locally. */
 export async function restoreMasterKeyFile(
   s3: S3Client,
@@ -47,6 +49,9 @@ export async function restoreMasterKeyFile(
   installationId: string,
   overwrite = false,
 ): Promise<string | null> {
+  if (!isSafeCloudId(installationId)) {
+    throw new Error("Invalid installationId in cloud vault metadata");
+  }
   const dest = join(keyDirectory(), `${installationId}.key`);
   if (!overwrite && existsSync(dest)) return dest;
   const objKey = `${prefix}meta/master-key.enc`;
@@ -84,6 +89,7 @@ export async function applyCloudStateToDisk(options: {
   }
 
   for (const [botId, botState] of Object.entries(cloudState.bots)) {
+    if (!isSafeCloudId(botId)) continue;
     const botDir = join(dataDir, "bots", botId);
     if (botState.historyKey) {
       const res = await s3.get(botState.historyKey);
@@ -98,6 +104,7 @@ export async function applyCloudStateToDisk(options: {
       }
     }
     for (const [filename, meta] of Object.entries(botState.sessions ?? {})) {
+      if (!SAFE_SESSION_FILENAME_RE.test(filename) || filename === "." || filename === ".." || filename.includes("..")) continue;
       const res = await s3.get(meta.key);
       if (!res) continue;
       const dest = join(botDir, "agent", "pi", "sessions", filename);
@@ -109,6 +116,7 @@ export async function applyCloudStateToDisk(options: {
         s3,
         key,
         prefix,
+        botId,
         manifestObjectKey: botState.workspaceKey,
         localDir: join(botDir, "workspace"),
       });

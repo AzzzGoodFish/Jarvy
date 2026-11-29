@@ -10,7 +10,7 @@ import {
 } from "../../infra/env/docker.js";
 import { openContainerFs } from "../../infra/env/env-fs.js";
 import { openWorkspaceFs } from "../../infra/env/workspace-fs.js";
-import { hostCapacity } from "../../infra/env/libvirt.js";
+import { hostCapacity } from "../../../common/libvirt.js";
 import { openSshFs, openSshPty } from "../../infra/env/ssh.js";
 import { openContainerPty } from "../../infra/env/terminal.js";
 import { ComputerImages, MIN_LIMITS, VmSandboxes, VmSupportCheck, computerLimits, computerType, dockerProblemMessage, parseComputerLimit, vmProblemMessage } from "./computer-vm.js";

@@ -8,8 +8,8 @@ import { DATABASE_FILENAME, type Store } from "../storage/store.js";
 import { readInstallationIdFromDb, snapshotSqliteFile } from "../storage/snapshot.js";
 import { masterKey } from "../vault/master-key.js";
 import {
-  createVaultMeta, decryptEnvelope, encryptEnvelope, encryptEnvelopeAsync, encryptFileEnvelope,
-  hashFileSha256, openVaultMeta, type CloudVaultMeta,
+  createVaultMeta, decryptEnvelope, deriveBotWorkspaceKey, encryptEnvelope, encryptEnvelopeAsync, encryptFileEnvelope,
+  hashFileSha256, isSafeCloudId, isValidSha256, openVaultMeta, type CloudVaultMeta,
 } from "./crypto.js";
 import { CloudLease } from "./lease.js";
 import {
@@ -17,7 +17,9 @@ import {
   type CloudBotState, type CloudManifestState, type LocalSyncMarker,
 } from "./restore.js";
 import { S3Client } from "./s3-client.js";
-import { manifestKey, restoreWorkspaceDown, syncWorkspaceUp, type WorkspaceManifest } from "./workspace-sync.js";
+import {
+  botBlobKey, manifestKey, migrateLegacyWorkspaceToBotV2, openWorkspaceManifest, restoreWorkspaceDown, syncWorkspaceUp,
+} from "./workspace-sync.js";
 
 export { restoreFromCloud };
 
@@ -199,29 +201,22 @@ export class CloudSync {
 
   status(): CloudSyncStatus {
     return {
-      enabled: true,
-      bucket: this.config.bucket,
-      prefix: this.config.prefix,
-      endpoint: this.config.endpoint,
-      epoch: this.lease.epoch,
-      dbRev: this.state.dbRev,
-      lastSyncedAt: this.lastSyncedAt,
-      lastError: this.lastError,
+      enabled: true, bucket: this.config.bucket, prefix: this.config.prefix, endpoint: this.config.endpoint,
+      epoch: this.lease.epoch, dbRev: this.state.dbRev, lastSyncedAt: this.lastSyncedAt, lastError: this.lastError,
     };
   }
 
-  /** Syncs the server's local `/workspace` for `botId` to S3 and returns Pre-signed GET URLs so a remote
-   * compute node can pull the latest `workspace_rev` directly from S3 (A108). */
+  /** Syncs the server's local `/workspace` for `botId` to S3 and returns Pre-signed GET URLs + Bot-scoped key (A108/P0 #3). */
   async presignWorkspacePull(botId: string): Promise<{
     rev: number; manifestKey: string; manifestUrl: string;
     blobGets: Record<string, { key: string; url: string }>; keyBase64: string;
   } | null> {
-    if (!this.encryptionKey || !this.lease.active) return null;
+    if (!this.encryptionKey || !this.lease.active || !isSafeCloudId(botId)) return null;
     const botState: CloudBotState = this.state.bots[botId] ?? { sessions: {} };
     const wsDir = join(this.dataDir, "bots", botId, "workspace");
     const wsResult = await syncWorkspaceUp({
       s3: this.s3, key: this.encryptionKey, prefix: this.prefix, botId, localDir: wsDir,
-      prevRev: botState.workspaceRev ?? 0, prevDigest: botState.workspaceDigest ?? null,
+      prevRev: botState.workspaceRev ?? 0, ...(botState.workspaceDigest ? { prevDigest: botState.workspaceDigest } : {}),
       knownBlobs: this.knownWorkspaceBlobs, assertHeld: () => this.lease.assertHeld(),
     });
     if (wsResult.changed && wsResult.manifest) {
@@ -234,11 +229,23 @@ export class CloudSync {
     if (!botState.workspaceKey || !botState.workspaceRev) return null;
     const obj = await this.s3.get(botState.workspaceKey);
     if (!obj) return null;
-    const manifest = JSON.parse(decryptEnvelope(obj.body, this.encryptionKey, botState.workspaceKey).toString("utf8")) as WorkspaceManifest;
+    const opened = openWorkspaceManifest(obj.body, this.encryptionKey, botId, botState.workspaceKey);
+    let manifest = opened.manifest;
+    if (opened.legacy) {
+      const migrated = await migrateLegacyWorkspaceToBotV2({
+        s3: this.s3, masterKey: this.encryptionKey, prefix: this.prefix, botId, manifest, knownBlobs: this.knownWorkspaceBlobs,
+      });
+      manifest = migrated.manifest;
+      botState.workspaceKey = migrated.manifestKey;
+      botState.workspaceRev = migrated.rev;
+      this.state.bots[botId] = botState;
+      await this.flushStateManifest();
+    }
+    const botKey = deriveBotWorkspaceKey(this.encryptionKey, botId);
     const blobGets: Record<string, { key: string; url: string }> = {};
     for (const f of manifest.files) {
-      if (blobGets[f.sha256]) continue;
-      const bKey = `${this.prefix}workspaces/blobs/${f.sha256.slice(0, 2)}/${f.sha256}.enc`;
+      if (!isValidSha256(f.sha256) || blobGets[f.sha256]) continue;
+      const bKey = botBlobKey(this.prefix, botId, f.sha256);
       blobGets[f.sha256] = { key: bKey, url: this.s3.presign("GET", bKey, 900) };
     }
     return {
@@ -246,12 +253,11 @@ export class CloudSync {
       manifestKey: botState.workspaceKey,
       manifestUrl: this.s3.presign("GET", botState.workspaceKey, 900),
       blobGets,
-      keyBase64: this.encryptionKey.toString("base64"),
+      keyBase64: botKey.toString("base64"),
     };
   }
 
-  /** Signs Pre-signed PUT URLs for only the missing workspace blobs + next manifest so a remote compute node
-   * can push changed workspace files directly to S3 without traversing the VPS (A108). */
+  /** Signs Pre-signed PUT URLs for only the missing Bot-scoped workspace blobs + next manifest (A108/P0 #3). */
   async presignWorkspacePush(
     botId: string,
     digest: string,
@@ -260,35 +266,41 @@ export class CloudSync {
     changed: boolean; rev: number; manifestKey: string; manifestUrl: string;
     blobPuts: Record<string, { key: string; url: string }>; keyBase64: string;
   } | null> {
-    if (!this.encryptionKey || !this.lease.active) return null;
+    if (!this.encryptionKey || !this.lease.active || !isSafeCloudId(botId)) return null;
     const botState: CloudBotState = this.state.bots[botId] ?? { sessions: {} };
     if (botState.workspaceDigest && botState.workspaceDigest === digest) {
       return { changed: false, rev: botState.workspaceRev ?? 0, manifestKey: botState.workspaceKey ?? "", manifestUrl: "", blobPuts: {}, keyBase64: "" };
     }
     const blobPuts: Record<string, { key: string; url: string }> = {};
     for (const f of files) {
-      if (blobPuts[f.sha256] || this.knownWorkspaceBlobs.has(f.sha256)) continue;
-      const bKey = `${this.prefix}workspaces/blobs/${f.sha256.slice(0, 2)}/${f.sha256}.enc`;
-      const exists = await this.s3.head(bKey);
-      if (exists) { this.knownWorkspaceBlobs.add(f.sha256); continue; }
+      if (!isValidSha256(f.sha256) || blobPuts[f.sha256]) continue;
+      const bKey = botBlobKey(this.prefix, botId, f.sha256);
+      if (this.knownWorkspaceBlobs.has(bKey)) continue;
+      if (await this.s3.head(bKey)) { this.knownWorkspaceBlobs.add(bKey); continue; }
       blobPuts[f.sha256] = { key: bKey, url: this.s3.presign("PUT", bKey, 900) };
     }
     const nextRev = (botState.workspaceRev ?? 0) + 1;
     const mKey = manifestKey(this.prefix, botId, nextRev);
+    const botKey = deriveBotWorkspaceKey(this.encryptionKey, botId);
     return {
       changed: true,
       rev: nextRev,
       manifestKey: mKey,
       manifestUrl: this.s3.presign("PUT", mKey, 900),
       blobPuts,
-      keyBase64: this.encryptionKey.toString("base64"),
+      keyBase64: botKey.toString("base64"),
     };
   }
 
   /** Records a completed direct compute-node → S3 workspace push and refreshes the server's local workspace copy. */
   async commitRemoteWorkspacePush(botId: string, input: { rev: number; digest: string; manifestKey: string; uploadedHashes: string[] }): Promise<void> {
-    if (!this.encryptionKey || !this.lease.active) return;
-    for (const h of input.uploadedHashes) this.knownWorkspaceBlobs.add(h);
+    if (!this.encryptionKey || !this.lease.active || !isSafeCloudId(botId)) return;
+    if (input.manifestKey !== manifestKey(this.prefix, botId, input.rev)) {
+      throw new Error("Remote workspace push manifestKey mismatch");
+    }
+    for (const h of input.uploadedHashes) {
+      if (isValidSha256(h)) this.knownWorkspaceBlobs.add(botBlobKey(this.prefix, botId, h));
+    }
     const botState: CloudBotState = this.state.bots[botId] ?? { sessions: {} };
     botState.workspaceRev = input.rev;
     botState.workspaceDigest = input.digest;
@@ -296,21 +308,20 @@ export class CloudSync {
     this.state.bots[botId] = botState;
     await this.flushStateManifest();
     await restoreWorkspaceDown({
-      s3: this.s3, key: this.encryptionKey, prefix: this.prefix,
+      s3: this.s3, key: this.encryptionKey, prefix: this.prefix, botId,
       manifestObjectKey: input.manifestKey, localDir: join(this.dataDir, "bots", botId, "workspace"),
     }).catch(error => this.log(`local workspace refresh after remote push failed: ${error instanceof Error ? error.message : String(error)}`));
   }
 
-  /** Hydrates a Bot's local `/workspace` from its latest synced S3 snapshot if the local folder is missing or empty,
-   * enabling offline browsing & downloads when all compute nodes are offline (A109). */
+  /** Hydrates a Bot's local `/workspace` from its latest synced S3 snapshot if the local folder is missing or empty (A109). */
   async ensureLocalWorkspace(botId: string): Promise<boolean> {
-    if (!this.encryptionKey) return false;
+    if (!this.encryptionKey || !isSafeCloudId(botId)) return false;
     const botState = this.state.bots[botId];
     if (!botState?.workspaceKey) return false;
     const localDir = join(this.dataDir, "bots", botId, "workspace");
     const existing = await readdir(localDir).catch(() => []);
     if (existing.length > 0) return false;
-    await restoreWorkspaceDown({ s3: this.s3, key: this.encryptionKey, prefix: this.prefix, manifestObjectKey: botState.workspaceKey, localDir });
+    await restoreWorkspaceDown({ s3: this.s3, key: this.encryptionKey, prefix: this.prefix, botId, manifestObjectKey: botState.workspaceKey, localDir });
     return true;
   }
 
@@ -443,24 +454,18 @@ export class CloudSync {
         anyChanged = true;
       }
 
-      const wsResult = await syncWorkspaceUp({
-        s3: this.s3,
-        key,
-        prefix: this.prefix,
-        botId,
-        localDir: join(botDir, "workspace"),
-        prevRev: botState.workspaceRev ?? 0,
-        prevDigest: botState.workspaceDigest ?? null,
-        knownBlobs: this.knownWorkspaceBlobs,
-        assertHeld: () => this.lease.assertHeld(),
-      });
-      if (wsResult.changed && wsResult.manifest) {
-        botState.workspaceKey = wsResult.manifest;
-        botState.workspaceRev = wsResult.rev;
-        botState.workspaceDigest = wsResult.digest;
-        anyChanged = true;
-      }
-      this.state.bots[botId] = botState;
+    const wsResult = await syncWorkspaceUp({
+      s3: this.s3, key, prefix: this.prefix, botId, localDir: join(botDir, "workspace"),
+      prevRev: botState.workspaceRev ?? 0, ...(botState.workspaceDigest ? { prevDigest: botState.workspaceDigest } : {}),
+      knownBlobs: this.knownWorkspaceBlobs, assertHeld: () => this.lease.assertHeld(),
+    });
+    if (wsResult.changed && wsResult.manifest) {
+      botState.workspaceKey = wsResult.manifest;
+      botState.workspaceRev = wsResult.rev;
+      botState.workspaceDigest = wsResult.digest;
+      anyChanged = true;
+    }
+    this.state.bots[botId] = botState;
     }
     return anyChanged;
   }
@@ -470,12 +475,10 @@ export class CloudSync {
     const shards = await readdir(attRoot, { withFileTypes: true }).catch(() => []);
     for (const shard of shards) {
       if (!shard.isDirectory() || !/^[a-f\d]{2}$/.test(shard.name)) continue;
-      const files = await readdir(join(attRoot, shard.name)).catch(() => []);
-      for (const name of files) {
+      for (const name of await readdir(join(attRoot, shard.name)).catch(() => [])) {
         if (name.endsWith(".thumb") || name.endsWith(".part") || this.uploadedAttachments.has(name)) continue;
         const objKey = this.attachmentKey(name);
-        const exists = await this.s3.head(objKey);
-        if (!exists) {
+        if (!(await this.s3.head(objKey))) {
           this.lease.assertHeld();
           const bytes = await readFile(join(attRoot, shard.name, name)).catch(() => null);
           if (!bytes) continue;
@@ -486,13 +489,10 @@ export class CloudSync {
     }
   }
 
-  private async readLocalMarker(): Promise<LocalSyncMarker | null> {
-    return readFile(join(this.dataDir, LOCAL_SYNC_MARKER), "utf8")
-      .then(text => JSON.parse(text) as LocalSyncMarker)
-      .catch(() => null);
+  private readLocalMarker(): Promise<LocalSyncMarker | null> {
+    return readFile(join(this.dataDir, LOCAL_SYNC_MARKER), "utf8").then(t => JSON.parse(t) as LocalSyncMarker).catch(() => null);
   }
-
-  private async writeLocalMarker(marker: LocalSyncMarker): Promise<void> {
-    await writeFile(join(this.dataDir, LOCAL_SYNC_MARKER), JSON.stringify(marker, null, 2), { mode: 0o600 });
+  private writeLocalMarker(marker: LocalSyncMarker): Promise<void> {
+    return writeFile(join(this.dataDir, LOCAL_SYNC_MARKER), JSON.stringify(marker, null, 2), { mode: 0o600 });
   }
 }
