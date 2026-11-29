@@ -247,17 +247,43 @@ fi
 DEST="\${BIN_DIR}/jarvy-agent"
 TMP="\${DEST}.part.$$"
 
-CURL_FLAGS="-fsSL"
+CA_DER=""
+CA_PEM=""
+cleanup() { rm -f "$TMP" "$CA_DER" "$CA_PEM" 2>/dev/null || true; }
+trap cleanup EXIT
+
+CURL_EXTRA=""
 case "$SERVER" in
   https://*)
-    if [ -n "$FINGERPRINT" ]; then CURL_FLAGS="-kfsSL"; fi
+    if [ -n "$FINGERPRINT" ]; then
+      CA_DER="\${TMP}.root.der"
+      CA_PEM="\${TMP}.root.pem"
+      curl -kfsSL "\${SERVER}/api/connection/root.crt" -o "$CA_DER"
+      ACTUAL_FP=""
+      if command -v openssl >/dev/null 2>&1; then
+        ACTUAL_FP="$(openssl x509 -inform DER -in "$CA_DER" -noout -fingerprint -sha256 | sed 's/^.*=//' | tr '[:lower:]' '[:upper:]')"
+        openssl x509 -inform DER -in "$CA_DER" -out "$CA_PEM"
+      else
+        echo "jarvy-agent install: openssl is required to verify self-signed root certificate fingerprint" >&2
+        exit 1
+      fi
+      EXPECTED_FP="$(printf '%s' "$FINGERPRINT" | tr '[:lower:]' '[:upper:]')"
+      if [ "$ACTUAL_FP" != "$EXPECTED_FP" ]; then
+        echo "jarvy-agent install: root certificate fingerprint mismatch (expected $EXPECTED_FP, got $ACTUAL_FP)" >&2
+        exit 1
+      fi
+      CURL_EXTRA="--cacert $CA_PEM"
+    fi
     ;;
 esac
 
 echo "Downloading jarvy-agent (\${PLATFORM}/\${ARCH}) -> \${DEST}..."
-TOKEN_QS=""
-if [ -n "$TOKEN" ]; then TOKEN_QS="&token=\${TOKEN}"; fi
-curl $CURL_FLAGS "\${SERVER}/api/devices/agent?platform=\${PLATFORM}&arch=\${ARCH}\${TOKEN_QS}" -o "$TMP"
+if [ -n "$TOKEN" ]; then
+  # Pass pairing token in header rather than URL query string so it stays out of proxy/access logs (P0 #4).
+  curl -fsSL $CURL_EXTRA -H "X-Pairing-Token: \${TOKEN}" "\${SERVER}/api/devices/agent?platform=\${PLATFORM}&arch=\${ARCH}" -o "$TMP"
+else
+  curl -fsSL $CURL_EXTRA "\${SERVER}/api/devices/agent?platform=\${PLATFORM}&arch=\${ARCH}" -o "$TMP"
+fi
 chmod 755 "$TMP"
 mv -f "$TMP" "$DEST"
 
@@ -286,10 +312,27 @@ $Dest = Join-Path $BinDir "jarvy-agent.exe"
 $Tmp = "$Dest.part"
 
 $CurlArgs = @("-fsSL")
-if ($Server.StartsWith("https://") -and $Fingerprint) { $CurlArgs = @("-kfsSL") }
-Write-Host "Downloading jarvy-agent (win32/x64) -> $Dest..."
-& curl.exe @CurlArgs "$Server/api/devices/agent?platform=win32&arch=x64&token=$Token" -o $Tmp
-Move-Item -Force $Tmp $Dest
+$CaDer = "$Tmp.root.der"
+$CaPem = "$Tmp.root.pem"
+try {
+  if ($Server.StartsWith("https://") -and $Fingerprint) {
+    & curl.exe -kfsSL "$Server/api/connection/root.crt" -o $CaDer
+    $Cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($CaDer)
+    $HashBytes = [System.Security.Cryptography.SHA256]::Create().ComputeHash($Cert.RawData)
+    $ActualFp = ([System.BitConverter]::ToString($HashBytes) -replace "-", ":").ToUpperInvariant()
+    if ($ActualFp -ne $Fingerprint.Trim().ToUpperInvariant()) {
+      throw "Root certificate fingerprint mismatch (expected $Fingerprint, got $ActualFp)"
+    }
+    $PemBody = [System.Convert]::ToBase64String($Cert.RawData, [System.Base64FormattingOptions]::InsertLineBreaks)
+    Set-Content -Path $CaPem -Value "-----BEGIN CERTIFICATE-----\`n$PemBody\`n-----END CERTIFICATE-----\`n" -Encoding Ascii
+    $CurlArgs += @("--cacert", $CaPem)
+  }
+  Write-Host "Downloading jarvy-agent (win32/x64) -> $Dest..."
+  & curl.exe @CurlArgs -H "X-Pairing-Token: $Token" "$Server/api/devices/agent?platform=win32&arch=x64" -o $Tmp
+  Move-Item -Force $Tmp $Dest
+} finally {
+  Remove-Item -Force -ErrorAction SilentlyContinue $Tmp, $CaDer, $CaPem
+}
 
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if (-not $UserPath -or -not ($UserPath.Split(";") -contains $BinDir)) {

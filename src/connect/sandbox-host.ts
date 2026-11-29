@@ -206,18 +206,26 @@ export class SandboxHost {
       await this.evictIfFull(container);
       const uid = process.getuid?.() ?? 1000;
       const gid = process.getgid?.() ?? 1000;
+      const botCacheDir = join(this.cachesDir, botId);
+      for (const sub of ["npm", "pip", "uv", "cargo"]) {
+        await mkdir(join(botCacheDir, sub), { recursive: true, mode: 0o700 });
+      }
+      const network = await this.ensureIsolatedNetwork();
       await dockerExec([
         "run", "-d", "--name", container, "--init",
+        ...(network ? ["--network", network] : []),
+        "--pids-limit", "512",
+        "--security-opt", "no-new-privileges",
         "--user", `${uid}:${gid}`, "--shm-size", "1g",
         "--label", "jarvy.compute=1", "--label", `jarvy.bot=${botId}`,
         ...(limits.memory ? ["--memory", String(limits.memory), "--memory-swap", String(limits.memory)] : []),
         ...(limits.cpus ? ["--cpus", String(limits.cpus)] : []),
         "-v", `${wsDir}:/workspace`,
         "-v", `${this.daemonDir}:/opt/jarvy:ro`,
-        "-v", `${join(this.cachesDir, "npm")}:/var/cache/jarvy/npm`,
-        "-v", `${join(this.cachesDir, "pip")}:/var/cache/jarvy/pip`,
-        "-v", `${join(this.cachesDir, "uv")}:/var/cache/jarvy/uv`,
-        "-v", `${join(this.cachesDir, "cargo")}:/var/cache/jarvy/cargo`,
+        "-v", `${join(botCacheDir, "npm")}:/var/cache/jarvy/npm`,
+        "-v", `${join(botCacheDir, "pip")}:/var/cache/jarvy/pip`,
+        "-v", `${join(botCacheDir, "uv")}:/var/cache/jarvy/uv`,
+        "-v", `${join(botCacheDir, "cargo")}:/var/cache/jarvy/cargo`,
         "-e", "HOME=/workspace",
         "-e", "NPM_CONFIG_CACHE=/var/cache/jarvy/npm",
         "-e", "PIP_CACHE_DIR=/var/cache/jarvy/pip",
@@ -358,11 +366,24 @@ export class SandboxHost {
     return firstBuilt || "ubuntu:24.04";
   }
 
+  private async ensureIsolatedNetwork(): Promise<string | null> {
+    const name = "jarvy-sandbox-net";
+    try {
+      await dockerExec(["network", "inspect", name], 10_000);
+      return name;
+    } catch {
+      try {
+        await dockerExec(["network", "create", "--driver", "bridge", "-o", "com.docker.network.bridge.enable_icc=false", name], 15_000);
+        return name;
+      } catch {
+        return null;
+      }
+    }
+  }
+
   private async prepareCaches(): Promise<void> {
     await mkdir(this.workspacesDir, { recursive: true, mode: 0o700 });
-    for (const sub of ["npm", "pip", "uv", "cargo"]) {
-      await mkdir(join(this.cachesDir, sub), { recursive: true, mode: 0o777 });
-    }
+    await mkdir(this.cachesDir, { recursive: true, mode: 0o700 });
   }
 
   private async inspectState(container: string): Promise<"running" | "paused" | "stopped" | "missing"> {

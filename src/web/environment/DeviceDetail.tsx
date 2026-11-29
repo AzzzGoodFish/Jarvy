@@ -200,16 +200,16 @@ export function DeviceConnect({ mode }: { mode: "compute" | "host" }) {
   };
 
   const curlFlag = origin.startsWith("https:") && pairing?.fingerprint ? "-kfsSL" : "-fsSL";
-  const tokenQuery = pairing ? `?token=${encodeURIComponent(pairing.token)}` : "";
+  const tokenHeader = pairing ? `-H "X-Pairing-Token: ${pairing.token}"` : "";
   const shParts = [
-    `curl ${curlFlag} "${origin}/api/devices/install.sh${tokenQuery}" | sh -s --`,
+    `curl ${curlFlag} ${tokenHeader} "${origin}/api/devices/install.sh" | sh -s --`,
     `--server ${origin}`,
     pairing ? `--token ${pairing.token}` : "",
     pairing?.fingerprint ? `--fingerprint ${pairing.fingerprint}` : "",
     pairing?.name ? `--name ${shQuote(pairing.name)}` : "",
   ].filter(Boolean).join(" ");
   const psParts = [
-    `& ([scriptblock]::Create((curl.exe ${curlFlag} "${origin}/api/devices/install.ps1${tokenQuery}")))`,
+    `& ([scriptblock]::Create((curl.exe ${curlFlag} ${tokenHeader} "${origin}/api/devices/install.ps1")))`,
     `-Server ${origin}`,
     pairing ? `-Token ${pairing.token}` : "",
     pairing?.fingerprint ? `-Fingerprint ${pairing.fingerprint}` : "",

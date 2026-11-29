@@ -217,7 +217,16 @@ async function handleServer(args: string[]): Promise<void> {
     } finally {
       await app.close();
     }
-    const childRest = rest.filter(arg => arg !== "--takeover");
+    // Strip secrets from daemon argv (already persisted in 0600 cloud.json / cloud-recovery.key) so they never appear in /proc/<pid>/cmdline.
+    const secretFlags = new Set(["--storage-secret-key", "--recovery-key"]);
+    const childRest: string[] = [];
+    for (let i = 0; i < rest.length; i++) {
+      const arg = rest[i]!;
+      if (arg === "--takeover") continue;
+      if (secretFlags.has(arg)) { i++; continue; }
+      if ([...secretFlags].some(flag => arg.startsWith(`${flag}=`))) continue;
+      childRest.push(arg);
+    }
     const started = await startDaemon(process.argv[1]!, ["server", "run", ...childRest], {
       dir, pidFile: SERVER_PID, logFile: SERVER_LOG, label: "Jarvy server",
     });

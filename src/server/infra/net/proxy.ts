@@ -68,7 +68,27 @@ export function forward(request: IncomingMessage, response: ServerResponse, upst
   request.pipe(outgoing);
 }
 
-/** Forwards an upgrade (a WebSocket): the request goes over a new connection, then both sides are joined as they are.
+const MAX_UPGRADE_HEADER_BYTES = 64 * 1024;
+const HEADER_END = Buffer.from("\r\n\r\n");
+
+/** Filters `Set-Cookie` lines in a raw HTTP/1.1 101 upgrade response header block so a preview app cannot
+ * inject or overwrite Jarvy's host-scoped `jarvy_session_*` cookies via WebSocket handshake (P1 #11). */
+export function filterUpgradeResponseHeaders(rawHeader: string, keepSetCookie: (name: string) => boolean): string {
+  const lines = rawHeader.split("\r\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (i > 0 && /^set-cookie\s*:/i.test(line)) {
+      const value = line.slice(line.indexOf(":") + 1).trim();
+      const name = value.split("=")[0]?.trim() ?? "";
+      if (!keepSetCookie(name)) continue;
+    }
+    out.push(line);
+  }
+  return out.join("\r\n");
+}
+
+/** Forwards an upgrade (a WebSocket): filters `Set-Cookie` on the upstream 101 response before joining streams.
  * `failed` gets a connection error; the caller answers on the socket. */
 export function forwardUpgrade(request: IncomingMessage, socket: Socket, head: Buffer, upstream: Upstream, policy: ForwardPolicy, failed: (error: Error) => void): void {
   const target = upstream.connect ? upstream.connect() : connect(upstream.port, upstream.host);
@@ -80,7 +100,32 @@ export function forwardUpgrade(request: IncomingMessage, socket: Socket, head: B
     for (const [name, value] of Object.entries(headers)) for (const item of Array.isArray(value) ? value : [value]) lines.push(`${name}: ${item}`);
     target.write(`${lines.join("\r\n")}\r\n\r\n`);
     if (head.length) target.write(head);
-    socket.pipe(target).pipe(socket);
+
+    const chunks: Buffer[] = [];
+    let buffered = 0;
+    const onHeaderChunk = (chunk: Buffer) => {
+      chunks.push(chunk);
+      buffered += chunk.length;
+      const combined = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks);
+      const endIdx = combined.indexOf(HEADER_END);
+      if (endIdx === -1) {
+        if (buffered > MAX_UPGRADE_HEADER_BYTES) {
+          target.off("data", onHeaderChunk);
+          target.destroy();
+          socket.destroy();
+        }
+        return;
+      }
+      target.off("data", onHeaderChunk);
+      const rawHead = combined.subarray(0, endIdx).toString("latin1");
+      const filtered = filterUpgradeResponseHeaders(rawHead, policy.setCookie);
+      const remainder = combined.subarray(endIdx + HEADER_END.length);
+      socket.write(`${filtered}\r\n\r\n`, "latin1");
+      if (remainder.length) socket.write(remainder);
+      socket.pipe(target);
+      target.pipe(socket);
+    };
+    target.on("data", onHeaderChunk);
   });
   target.on("error", error => { if (joined) socket.destroy(); else failed(error); });
   socket.on("error", () => target.destroy());

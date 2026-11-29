@@ -13,6 +13,8 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const HEADER_BYTES = MAGIC.length + 1 + IV_BYTES;
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
+const MAX_GUNZIP_BYTES = MAX_FILE_BYTES + 4 * 1024 * 1024;
+const SHA256_RE = /^[a-f0-9]{64}$/i;
 const TEMP_UPLOAD_PATTERN = /^\.jarvy-upload-[a-f0-9]+\.part$/;
 const DEFAULT_IGNORES = new Set(["node_modules", ".venv", "venv", "__pycache__", "target", ".cache", "temp", ".DS_Store"]);
 
@@ -58,13 +60,38 @@ function decryptEnvelope(envelope: Buffer, key: Buffer, objectKey: string): Buff
     throw new Error(`Corrupt cloud envelope for ${objectKey}`);
   }
   const flags = envelope[MAGIC.length]!;
+  if ((flags & ~FLAG_GZIP) !== 0) {
+    throw new Error(`Unsupported cloud envelope flags (${flags}) for ${objectKey}`);
+  }
   const iv = envelope.subarray(MAGIC.length + 1, HEADER_BYTES);
   const tag = envelope.subarray(envelope.length - TAG_BYTES);
   const decipher = createDecipheriv("aes-256-gcm", key, iv);
   decipher.setAAD(Buffer.from(`jarvy-cloud:v1:${objectKey}`, "utf8"));
   decipher.setAuthTag(tag);
   const payload = Buffer.concat([decipher.update(envelope.subarray(HEADER_BYTES, envelope.length - TAG_BYTES)), decipher.final()]);
-  return (flags & FLAG_GZIP) ? gunzipSync(payload) : payload;
+  return (flags & FLAG_GZIP) ? gunzipSync(payload, { maxOutputLength: MAX_GUNZIP_BYTES }) : payload;
+}
+
+async function resolveSafeDest(rootReal: string, relPath: string): Promise<string | null> {
+  if (!relPath || relPath.startsWith("/") || relPath.includes("\\") || relPath.includes("\0") || /^[A-Za-z]:/.test(relPath)) {
+    return null;
+  }
+  const segments = relPath.split("/");
+  if (segments.some(seg => !seg || seg === "." || seg === "..")) return null;
+  let cursor = rootReal;
+  for (let i = 0; i < segments.length; i++) {
+    cursor = join(cursor, segments[i]!);
+    const stat = await lstat(cursor).catch(() => null);
+    if (stat?.isSymbolicLink()) return null;
+    if (i < segments.length - 1 && stat && !stat.isDirectory()) return null;
+  }
+  const rel = relative(rootReal, cursor);
+  return rel && !rel.startsWith("..") ? cursor : null;
+}
+
+function safeMode(mode: number | undefined): number {
+  const masked = (typeof mode === "number" && Number.isFinite(mode) ? mode : 0o644) & 0o755;
+  return masked & 0o111 ? 0o755 : 0o644;
 }
 
 async function loadIgnores(wsDir: string): Promise<Set<string>> {
@@ -163,9 +190,10 @@ export async function pullDirectWorkspace(options: {
   const rootReal = await realpath(wsDir);
   const wanted = new Set<string>();
   for (const entry of manifest.files) {
-    if (!entry.path || entry.path.startsWith("/") || entry.path.split("/").includes("..")) continue;
+    if (!SHA256_RE.test(entry.sha256)) continue;
+    const dest = await resolveSafeDest(rootReal, entry.path);
+    if (!dest) continue;
     wanted.add(entry.path);
-    const dest = join(rootReal, ...entry.path.split("/"));
     const existing = await readFile(dest).catch(() => null);
     if (existing && createHash("sha256").update(existing).digest("hex") === entry.sha256) continue;
     const blobInfo = blobGets[entry.sha256];
@@ -174,9 +202,10 @@ export async function pullDirectWorkspace(options: {
     if (!blobRes.ok) throw new Error(`Pre-signed blob GET failed (${blobRes.status})`);
     const plain = decryptEnvelope(Buffer.from(await blobRes.arrayBuffer()), key, blobInfo.key);
     await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
+    const mode = safeMode(entry.mode);
     const part = `${dest}.jarvy-pull.part`;
-    await writeFile(part, plain, { mode: entry.mode || 0o644 });
-    await chmod(part, entry.mode || 0o644);
+    await writeFile(part, plain, { mode });
+    await chmod(part, mode);
     await rename(part, dest);
   }
 
