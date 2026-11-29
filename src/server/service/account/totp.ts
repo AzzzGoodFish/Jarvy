@@ -48,7 +48,13 @@ export function generateTotpSecret(): string {
 }
 
 export function buildOtpAuthUri(issuer: string, account: string, secret: string): string {
-  const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(account)}`;
+  // Clamp percent-encoded account label by Unicode code points so long/emoji usernames stay within QR V10 capacity (271B, F15).
+  const chars = Array.from(account);
+  while (chars.length > 1 && encodeURIComponent(chars.join("")).length > 96) {
+    chars.pop();
+  }
+  const safeAccount = chars.join("");
+  const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(safeAccount)}`;
   const params = new URLSearchParams({
     secret,
     issuer,
@@ -87,13 +93,14 @@ export function verifyTotp(secretBase32: string, rawCode: string, nowMs = Date.n
   return null;
 }
 
+/** Generates 80-bit (16 Base32 chars) single-use recovery codes formatted as XXXX-XXXX-XXXX-XXXX (F7). */
 export function generateRecoveryCodes(count = 8): string[] {
   const codes: string[] = [];
   for (let i = 0; i < count; i++) {
-    const bytes = randomBytes(8);
+    const bytes = randomBytes(16);
     let raw = "";
-    for (let j = 0; j < 8; j++) raw += RECOVERY_ALPHABET[bytes[j]! % RECOVERY_ALPHABET.length]!;
-    codes.push(`${raw.slice(0, 4)}-${raw.slice(4)}`);
+    for (let j = 0; j < 16; j++) raw += RECOVERY_ALPHABET[bytes[j]! % RECOVERY_ALPHABET.length]!;
+    codes.push(`${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}`);
   }
   return codes;
 }

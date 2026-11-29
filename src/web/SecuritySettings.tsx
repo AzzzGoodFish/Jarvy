@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { CopyIcon, LogOutIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
+import { CopyIcon, ShieldCheckIcon } from "lucide-react";
 import type { SecurityStatus, TotpSetupResponse } from "../contract/security";
 import { api } from "./api";
 import { errorText } from "./errors";
 import { t } from "./i18n";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
+import { CredentialsSection } from "./security/CredentialsSection";
+import { SessionsSection } from "./security/SessionsSection";
 import "./styles/environment.css";
 import "./styles/security.css";
 
-/** Settings → Security (A112): TOTP 2FA setup/management, active session revocation, runtime transport flags, and security audit log. */
+/** Settings → Security (A112/A115): account credentials, TOTP 2FA, active sessions with GeoIP telemetry,
+ * runtime transport hardening flags, and partitioned security audit log. */
 export function SecuritySettings() {
   const [status, setStatus] = useState<SecurityStatus | null>(null);
   const [setup, setSetup] = useState<TotpSetupResponse | null>(null);
@@ -75,22 +78,18 @@ export function SecuritySettings() {
     finally { setBusy(false); }
   };
 
-  const revokeOthers = async () => {
-    setBusy(true); setError(null); setNotice(null);
-    try {
-      const res = await api.revokeOtherSessions();
-      setNotice(t("security.sessionsRevoked", { count: res.revoked }));
-      await load();
-    } catch (reason) { setError(errorText(reason)); }
-    finally { setBusy(false); }
-  };
-
   const copyText = (value: string) => {
     void navigator.clipboard?.writeText(value).then(() => setNotice(t("security.copied"))).catch(() => {});
   };
 
   return <div className="jv-page">
     <header className="jv-page-header"><h2>{t("settings.security")}</h2></header>
+
+    {status && <CredentialsSection
+      username={status.username}
+      totpEnabled={status.totpEnabled}
+      onUpdated={async msg => { setNotice(msg); await load(); }}
+    />}
 
     <section className="jv-section" aria-labelledby="security-2fa">
       <h3 id="security-2fa" className="jv-section-title">{t("security.totpSection")}</h3>
@@ -104,6 +103,10 @@ export function SecuritySettings() {
             {t(status?.totpEnabled ? "security.enabled" : "security.disabled")}
           </span>
         </div>
+
+        {status?.totpEnabled && !status.totpHealthy && <div className="jv-list-row jv-static-row jv-env-details">
+          <p className="jv-note-error" role="alert">{t("security.totpCorruptWarning")}</p>
+        </div>}
 
         {status?.totpEnabled && <div className="jv-list-row jv-static-row jv-env-fact">
           <span>{t("security.recoveryRemaining")}</span>
@@ -180,43 +183,16 @@ export function SecuritySettings() {
       </div>
     </section>
 
-    <section className="jv-section" aria-labelledby="security-runtime">
-      <h3 id="security-runtime" className="jv-section-title">{t("security.runtimeSection")}</h3>
-      {status && <div className="jv-list jv-env-sandbox">
-        <div className="jv-list-row jv-static-row jv-env-fact">
-          <span>{t("security.activeSessions")}</span>
-          <code>{status.activeSessions}</code>
-        </div>
-        <div className="jv-list-row jv-static-row jv-env-fact">
-          <span>{t("security.tlsOnly")}</span>
-          <code>{t(status.tlsOnly ? "security.enabled" : "security.disabled")}</code>
-        </div>
-        <div className="jv-list-row jv-static-row jv-env-fact">
-          <span>{t("security.noWeb")}</span>
-          <code>{t(status.noWeb ? "security.enabled" : "security.disabled")}</code>
-        </div>
-        {status.localWebPort !== null && <div className="jv-list-row jv-static-row jv-env-fact">
-          <span>{t("security.localWebPort")}</span>
-          <code>127.0.0.1:{status.localWebPort}</code>
-        </div>}
-        <div className="jv-list-row jv-static-row jv-env-fact">
-          <span>{t("security.trustProxy")}</span>
-          <code>{t(status.trustProxy ? "security.enabled" : "security.disabled")}</code>
-        </div>
-        <div className="jv-list-row jv-static-row jv-env-details">
-          <div className="jv-sec-actions">
-            <Button type="button" variant="outline" size="sm" disabled={busy || status.activeSessions <= 1} onClick={() => void revokeOthers()}>
-              <LogOutIcon aria-hidden="true"/>{t("security.revokeOthers")}
-            </Button>
-            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void load()}>
-              <RefreshCwIcon aria-hidden="true"/>{t("security.refresh")}
-            </Button>
-          </div>
-        </div>
-      </div>}
-      {notice && <p className="jv-hint" role="status">{notice}</p>}
-      {error && <p className="jv-note-error" role="alert">{error}</p>}
-    </section>
+    {status && <SessionsSection
+      status={status}
+      busy={busy}
+      onRefresh={load}
+      onNotice={msg => setNotice(msg)}
+      onError={msg => setError(msg || null)}
+    />}
+
+    {notice && <p className="jv-hint" role="status">{notice}</p>}
+    {error && <p className="jv-note-error" role="alert">{error}</p>}
 
     <section className="jv-section" aria-labelledby="security-audit">
       <h3 id="security-audit" className="jv-section-title">{t("security.auditSection")}</h3>

@@ -28,6 +28,7 @@ export class Cipher {
     if (!Cipher.sealed(sealed)) return null;
     try {
       const raw = Buffer.from(sealed.slice(PREFIX.length), "base64");
+      if (raw.length < 28) return null;
       const decipher = createDecipheriv("aes-256-gcm", this.master.key, raw.subarray(0, 12));
       decipher.setAAD(Buffer.from(context)); decipher.setAuthTag(raw.subarray(raw.length - 16));
       return Buffer.concat([decipher.update(raw.subarray(12, raw.length - 16)), decipher.final()]).toString("utf8");
@@ -35,4 +36,8 @@ export class Cipher {
   }
   /** A short keyed fingerprint for people and logs: it tells values apart without letting anyone test guesses. */
   fingerprint(plain: string): string { return createHmac("sha256", this.master.key).update(plain).digest("hex").slice(0, 8); }
+  /** Domain-separated 256-bit keyed HMAC under the master key (e.g. for recovery codes). */
+  hmac(context: string, value: string): string {
+    return createHmac("sha256", this.master.key).update(`${context}\0${value}`).digest("hex");
+  }
 }

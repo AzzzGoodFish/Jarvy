@@ -73,7 +73,13 @@ export async function pairClient(dir: string, serverInput: string, name?: string
     ask.close();
     if (login.status !== 200) throw new Error(login.status === 401 ? "Wrong username, password, or 2FA code" : `Sign-in failed (${login.status})`);
     const cookie = ([] as string[]).concat(login.headers["set-cookie"] ?? []).map(line => line.split(";")[0]).join("; ");
-    const created = await call(server, trust, "POST", "/api/environments/devices", { headers: { Cookie: cookie }, body: JSON.stringify({ name: deviceName }) });
+    let created: Awaited<ReturnType<typeof call>>;
+    try {
+      created = await call(server, trust, "POST", "/api/environments/devices", { headers: { Cookie: cookie }, body: JSON.stringify({ name: deviceName }) });
+    } finally {
+      // End the temporary owner sign-in session so CLI pairing does not leave an orphaned 7-day session (F15).
+      if (cookie) await call(server, trust, "POST", "/api/logout", { headers: { Cookie: cookie } }).catch(() => {});
+    }
     if (created.status !== 201) throw new Error(`Couldn't register this computer (${created.status}): ${created.body.toString().slice(0, 200)}`);
     const { device, token } = JSON.parse(created.body.toString()) as { device: { name: string }; token: string };
     const saved: SavedClientConfig = { server, token, ca: trust.ca, name: device.name };

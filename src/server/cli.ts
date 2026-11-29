@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
-import { createInterface } from "node:readline/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJarvyServer } from "./api/server.js";
 import { PublishedListeners } from "./api/published.js";
-import { defaultDataDir, type Store } from "./infra/storage/store.js";
+import { defaultDataDir } from "./infra/storage/store.js";
 import { isLoopbackHost, lanAddresses } from "./infra/tls/certificates.js";
 import { Application } from "./application.js";
 import {
@@ -14,6 +13,7 @@ import {
 import {
   defaultClientConfigDir, ensureClientPaired, loadClientConfig, pairClient, removeClientConfig, runClientForeground,
 } from "../connect/client-cli.js";
+import { initializeAccount, runResetPassword, runUnlockLogin } from "./cli-account.js";
 import { loadServerCloud, runServerBackup, runServerRestore } from "./cli-cloud.js";
 import { respawnServerAfterShutdown, runClientUpdate, runServerUpdate } from "./cli-update.js";
 import { createServerShutdown } from "./shutdown.js";
@@ -55,46 +55,6 @@ function positional(args: string[], flagsWithValues: readonly string[]): string 
     return arg;
   }
   return undefined;
-}
-
-function secretPrompt(label: string): Promise<string> {
-  if (!process.stdin.isTTY || !process.stdin.setRawMode) throw new Error("Account setup requires an interactive terminal");
-  process.stdout.write(label);
-  return new Promise((resolvePrompt, reject) => {
-    let value = "";
-    const done = (result?: string, error?: Error) => {
-      process.stdin.off("data", onData);
-      process.stdin.setRawMode(false);
-      process.stdin.pause();
-      process.stdout.write("\n");
-      if (error) reject(error); else resolvePrompt(result ?? "");
-    };
-    const onData = (buffer: Buffer) => {
-      for (const char of buffer.toString("utf8")) {
-        if (char === "\r" || char === "\n") { done(value); return; }
-        if (char === "\u0003" || char === "\u0004") { done(undefined, new Error("Setup cancelled")); return; }
-        if (char === "\u007f" || char === "\b") { value = value.slice(0, -1); continue; }
-        if (char.charCodeAt(0) >= 32) value += char;
-      }
-    };
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    process.stdin.on("data", onData);
-  });
-}
-
-async function initialize(store: Store): Promise<void> {
-  if (store.account.isInitialized()) throw new Error("Account already initialized; existing credentials will not be overwritten");
-  if (!process.stdin.isTTY) throw new Error("First run needs a terminal; run `jarvy server init` interactively");
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  let username: string;
-  try { username = (await rl.question("Username: ")).trim(); }
-  finally { rl.close(); }
-  const password = await secretPrompt("Password (hidden): ");
-  const confirm = await secretPrompt("Confirm password (hidden): ");
-  if (password !== confirm) throw new Error("Passwords do not match");
-  store.account.initialize(username, password);
-  console.log(`Account ${username} initialized.`);
 }
 
 /** Beyond this machine Jarvy serves HTTPS with its own certificate (A51); plain HTTP from other machines only when the
@@ -144,6 +104,9 @@ function printRootHelp(): void {
     "  jarvy server backup  [--data-dir <path>] [--storage <s3://...>]  Run an on-demand encrypted backup to S3",
     "  jarvy server restore --storage <s3://...> --recovery-key <key>   Restore data & master key from S3",
     "  jarvy server reset-2fa [--data-dir <path>]                       Disable 2FA locally (recovery escape hatch)",
+    "  jarvy server reset-password [--username <name>] [--data-dir <path>]",
+    "                                                                   Reset owner password (and optionally username) locally",
+    "  jarvy server unlock-login [--data-dir <path>]                    Clear active login brute-force lockouts",
     "  jarvy server update  [--data-dir <path>] [--check]               Check for or install the latest Jarvy release",
     "",
     "Client commands (remote device / compute node):",
@@ -167,15 +130,17 @@ async function handleServer(args: string[]): Promise<void> {
   const rest = args.slice(1);
   if (!action || action === "help" || action === "--help" || action === "-h" || rest.includes("--help") || rest.includes("-h")) {
     console.log([
-      "Usage: jarvy server <init|start|stop|run|status|backup|restore|reset-2fa> [options]",
-      "  init      set up the owner account interactively",
-      "  start     start the server in the background (logs to <data-dir>/jarvy.log)",
-      "  stop      stop the background server cleanly (flushing final cloud sync)",
-      "  run       run the server in the foreground (Ctrl+C stops)",
-      "  status    show whether the server is running",
-      "  backup    run a standalone encrypted backup snapshot to S3",
-      "  restore   restore a Jarvy data directory and master key from S3",
-      "  reset-2fa disable TOTP 2FA locally (emergency recovery)",
+      "Usage: jarvy server <init|start|stop|run|status|backup|restore|reset-2fa|reset-password|unlock-login> [options]",
+      "  init           set up the owner account interactively",
+      "  start          start the server in the background (logs to <data-dir>/jarvy.log)",
+      "  stop           stop the background server cleanly (flushing final cloud sync)",
+      "  run            run the server in the foreground (Ctrl+C stops)",
+      "  status         show whether the server is running",
+      "  backup         run a standalone encrypted backup snapshot to S3",
+      "  restore        restore a Jarvy data directory and master key from S3",
+      "  reset-2fa      disable TOTP 2FA locally (emergency recovery)",
+      "  reset-password reset owner password (and optionally --username <name>) locally",
+      "  unlock-login   clear active brute-force login lockouts locally",
       "Options:",
       "  --data-dir <path>           data directory (default: ~/.jarvy or $JARVY_DATA_DIR)",
       "  --host <host>               bind address (default: 127.0.0.1)",
@@ -197,13 +162,15 @@ async function handleServer(args: string[]): Promise<void> {
     ].join("\n"));
     return;
   }
-  if (!["init", "start", "stop", "run", "status", "backup", "restore", "reset-2fa", "update"].includes(action)) throw new Error(`Unknown server command: ${action}`);
+  if (!["init", "start", "stop", "run", "status", "backup", "restore", "reset-2fa", "reset-password", "unlock-login", "update"].includes(action)) throw new Error(`Unknown server command: ${action}`);
   const dir = option(rest, "--data-dir", defaultDataDir());
   const dataFlag = dir === defaultDataDir() ? "" : ` --data-dir ${dir}`;
 
   if (action === "backup") return runServerBackup(dir, rest, SERVER_PID);
   if (action === "restore") return runServerRestore(dir, rest, SERVER_PID);
   if (action === "update") return runServerUpdate(dir, rest, SERVER_PID);
+  if (action === "reset-password") return runResetPassword(dir, SERVER_PID, dataFlag, optionalOption(rest, "--username"));
+  if (action === "unlock-login") return runUnlockLogin(dir, SERVER_PID, dataFlag);
   if (action === "reset-2fa") {
     const running = runningDaemon(dir, SERVER_PID);
     if (running) throw new Error(`Stop the running Jarvy server first (pid ${running.pid}): jarvy server stop${dataFlag}`);
@@ -245,7 +212,7 @@ async function handleServer(args: string[]): Promise<void> {
     const app = await Application.open(dir, { ...(cloud ? { cloud, startCloudSync: false } : {}) });
     let allowHttp = false;
     try {
-      if (!app.store.account.isInitialized()) await initialize(app.store);
+      if (!app.store.account.isInitialized()) await initializeAccount(app.store);
       allowHttp = app.connection.allowHttp();
     } finally {
       await app.close();
@@ -271,11 +238,11 @@ async function handleServer(args: string[]): Promise<void> {
   });
   const store = app.store;
   if (action === "init") {
-    try { await initialize(store); } finally { await app.close(); }
+    try { await initializeAccount(store); } finally { await app.close(); }
     return;
   }
   try {
-    if (!store.account.isInitialized()) await initialize(store);
+    if (!store.account.isInitialized()) await initializeAccount(store);
     const { host, port, url } = listenOptions(rest);
     const sec = securityOptions(rest);
     if (sec.tlsOnly && isLoopbackHost(host)) throw new Error("--tls-only requires a non-loopback --host");
@@ -296,7 +263,7 @@ async function handleServer(args: string[]): Promise<void> {
     const localWeb = sec.localWebPort !== null
       ? createJarvyServer(app, webRoot, null, { noWeb: false, trustProxy: false, isDraining })
       : null;
-    const published = new PublishedListeners(app, tls, host, port);
+    const published = new PublishedListeners(app, tls, host, port, { tlsOnly: sec.tlsOnly, trustProxy: sec.trustProxy });
     const shutdown = createServerShutdown({
       setDraining: value => { draining = value; },
       stopAccepting: () => { server.stopAccepting(); localWeb?.stopAccepting(); published.stopAccepting(); },

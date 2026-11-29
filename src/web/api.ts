@@ -2,7 +2,13 @@ import type { AgentActionPage, Bot, BotStatus } from "../contract/bots";
 import type { Attachment, Chat, ChatMessage, Member, SearchResult, Section, ThreadEntry } from "../contract/chat";
 import type { ConnectionInfo } from "../contract/connection";
 import type { CloudStorageStatus, CloudSyncResult } from "../contract/cloud";
-import type { SecurityStatus, TotpEnableResponse, TotpSetupResponse } from "../contract/security";
+import type {
+  ChangePasswordResponse,
+  ChangeUsernameResponse,
+  SecurityStatus,
+  TotpEnableResponse,
+  TotpSetupResponse,
+} from "../contract/security";
 import type { UpdateApplyResult, UpdateStatus } from "../contract/update";
 import type { PortRange, PublishedPort } from "../contract/ports";
 import type { ComputerLimits, ComputerResources, ComputerType, HostKeys, SshMachine, VmSupport, Device } from "../contract/environment";
@@ -111,6 +117,11 @@ export const api = {
     request<{ ok: boolean }>("/security/totp/disable", { method: "POST", body: body({ password, code }) }),
   regenerateRecoveryCodes: (password: string, code: string) =>
     request<{ recoveryCodes: string[] }>("/security/totp/recovery-codes", { method: "POST", body: body({ password, code }) }),
+  changePassword: (currentPassword: string, newPassword: string, totp?: string) =>
+    request<ChangePasswordResponse>("/security/password", { method: "POST", body: body({ currentPassword, newPassword, ...(totp ? { totp } : {}) }) }),
+  changeUsername: (currentPassword: string, newUsername: string, totp?: string) =>
+    request<ChangeUsernameResponse>("/security/username", { method: "POST", body: body({ currentPassword, newUsername, ...(totp ? { totp } : {}) }) }),
+  revokeSession: (id: string) => request<{ revoked: boolean }>(`/security/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   revokeOtherSessions: () => request<{ revoked: number }>("/security/sessions/revoke-others", { method: "POST" }),
   updateStatus: () => request<UpdateStatus>("/system/update"),
   checkForUpdate: () => request<UpdateStatus>("/system/update/check", { method: "POST" }),

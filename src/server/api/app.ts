@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { ApiEnv, ApiServices } from "./context.js";
-import { createSecurityHeaders, apiSecurity } from "./middleware/security.js";
+import { createSecurityHeaders, createApiSecurity } from "./middleware/security.js";
 import { handleError } from "./middleware/errors.js";
 import { installAuthentication } from "./routes/account.js";
 import { botRoutes } from "./routes/bots.js";
@@ -26,13 +26,16 @@ import { systemUpdateDeviceRoute, systemUpdateRoutes } from "./routes/update.js"
 export interface HttpAppOptions {
   /** Disable serving the web frontend static assets (`--no-web`, A112) to minimize public attack surface. */
   noWeb?: boolean;
+  /** Trust X-Forwarded-For / X-Forwarded-Proto from loopback/LAN reverse proxies on THIS listener (F14). */
+  trustProxy?: boolean;
   /** Returns true while the server is draining for shutdown/restart (A114). */
   isDraining?: () => boolean;
 }
 
 export function createHttpApp(services: ApiServices, webRoot: string | null, options: HttpAppOptions = {}) {
+  const trustProxy = Boolean(options.trustProxy);
   const app = new Hono<ApiEnv>();
-  app.use("*", createSecurityHeaders(() => services.connection.allowHttp()));
+  app.use("*", createSecurityHeaders(() => services.connection.allowHttp(), trustProxy));
   if (options.isDraining) {
     const isDraining = options.isDraining;
     app.use("*", async (c, next) => {
@@ -48,12 +51,12 @@ export function createHttpApp(services: ApiServices, webRoot: string | null, opt
   app.onError(handleError);
 
   const api = new Hono<ApiEnv>();
-  api.use("*", apiSecurity);
-  api.route("/", rootCertificateRoute(services.connection, services.account));
-  api.route("/", deviceDaemonRoute(services.bots, services.account));
-  api.route("/", systemUpdateDeviceRoute(services));
-  api.route("/", connectorCallbackRoute(services.connectors));
-  installAuthentication(api, services.account);
+  api.use("*", createApiSecurity(trustProxy));
+  api.route("/", rootCertificateRoute(services.connection, services.account, trustProxy));
+  api.route("/", deviceDaemonRoute(services.bots, services.account, trustProxy));
+  api.route("/", systemUpdateDeviceRoute(services, trustProxy));
+  api.route("/", connectorCallbackRoute(services.connectors, services.account, trustProxy));
+  installAuthentication(api, services.account, trustProxy);
   api.route("/system/update", systemUpdateRoutes(services.update));
   api.route("/", taskRoutes(services));
   api.route("/", portRoutes(services));

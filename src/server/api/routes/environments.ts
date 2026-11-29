@@ -4,7 +4,7 @@ import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import type { ApiEnv, ApiServices } from "../context.js";
 import { jsonBody, readJson } from "../middleware/body.js";
-import { clientIp, IpRateLimiter } from "../middleware/rate-limit.js";
+import { clientIp, IpRateLimiter, isEncryptedRequest } from "../middleware/rate-limit.js";
 import { sessionCookieName } from "./account.js";
 import { messageView } from "../views/chat.js";
 import type { HostKeys } from "../../../contract/environment.js";
@@ -102,8 +102,14 @@ function hostKeys(value: unknown): HostKeys {
 
 /** Checks whether a request is authorized to download device installers/binaries: owner session cookie, registered
  * `Authorization: Device <token>`, or an active one-time pairing token (`?token=` / `X-Pairing-Token`) (A112). */
-function assertDeviceDownloadAccess(c: Context<ApiEnv>, bots: ApiServices["bots"], account: ApiServices["account"], ip: string): void {
-  const isTls = !!(c.env.incoming.socket as { encrypted?: boolean }).encrypted;
+function assertDeviceDownloadAccess(
+  c: Context<ApiEnv>,
+  bots: ApiServices["bots"],
+  account: ApiServices["account"],
+  ip: string,
+  trustProxy: boolean,
+): void {
+  const isTls = isEncryptedRequest(c.env.incoming, trustProxy);
   const sessionToken = getCookie(c, sessionCookieName(account.instance, isTls));
   if (account.authenticated(sessionToken)) return;
   const deviceToken = /^Device\s+(\S+)$/.exec(c.req.header("authorization") ?? "")?.[1];
@@ -116,12 +122,12 @@ function assertDeviceDownloadAccess(c: Context<ApiEnv>, bots: ApiServices["bots"
 
 /** The pi-env daemon for a computer's system, which its client runs (A96): asked for with the computer's own token,
  * before any sign-in, so it sits outside the session check. */
-export function deviceDaemonRoute(bots: ApiServices["bots"], account: ApiServices["account"]) {
+export function deviceDaemonRoute(bots: ApiServices["bots"], account: ApiServices["account"], trustProxy = false) {
   const routes = new Hono<ApiEnv>();
   const downloadLimiter = new IpRateLimiter({ maxPerWindow: 20, windowMs: 60_000, burst: 10 });
   const enrollLimiter = new IpRateLimiter({ maxPerWindow: 15, windowMs: 60_000, burst: 8 });
   const checkLimit = (c: Context<ApiEnv>, limiter: IpRateLimiter) => {
-    const ip = clientIp(c, account.runtimeSecurityFlags().trustProxy);
+    const ip = clientIp(c, trustProxy);
     const retry = limiter.take(ip);
     if (retry > 0) {
       c.header("Retry-After", String(retry));
@@ -143,7 +149,7 @@ export function deviceDaemonRoute(bots: ApiServices["bots"], account: ApiService
   /** The command-line client, for a computer to connect itself with `node connector.mjs <address>` (gated in A112). */
   routes.get("/devices/connector.mjs", c => {
     const ip = checkLimit(c, downloadLimiter);
-    assertDeviceDownloadAccess(c, bots, account, ip);
+    assertDeviceDownloadAccess(c, bots, account, ip, trustProxy);
     const script = bots.devices.connector();
     if (!script) throw new HTTPException(404, { message: "The connector is built with npm run build" });
     return c.body(new Uint8Array(script), 200, { "Content-Type": "text/javascript; charset=utf-8", "Content-Disposition": 'attachment; filename="connector.mjs"', "Cache-Control": "no-store" });
@@ -164,7 +170,7 @@ export function deviceDaemonRoute(bots: ApiServices["bots"], account: ApiService
   /** Native zero-Node `jarvy-agent` binary download with SHA-256 + ETag for idle self-updates (A111, A112, A113). */
   routes.get("/devices/agent", c => {
     const ip = checkLimit(c, downloadLimiter);
-    assertDeviceDownloadAccess(c, bots, account, ip);
+    assertDeviceDownloadAccess(c, bots, account, ip, trustProxy);
     const { open, filename, size, sha256, version } = bots.devices.agentBinary(c.req.query("platform") ?? "", c.req.query("arch") ?? "");
     const metaHeaders = {
       "X-Agent-Sha256": sha256,
@@ -187,12 +193,12 @@ export function deviceDaemonRoute(bots: ApiServices["bots"], account: ApiService
   /** One-line installer scripts for Linux/macOS (`install.sh`) and Windows (`install.ps1`) (A111, gated in A112). */
   routes.get("/devices/install.sh", c => {
     const ip = checkLimit(c, downloadLimiter);
-    assertDeviceDownloadAccess(c, bots, account, ip);
+    assertDeviceDownloadAccess(c, bots, account, ip, trustProxy);
     return c.body(renderInstallSh(), 200, { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-store" });
   });
   routes.get("/devices/install.ps1", c => {
     const ip = checkLimit(c, downloadLimiter);
-    assertDeviceDownloadAccess(c, bots, account, ip);
+    assertDeviceDownloadAccess(c, bots, account, ip, trustProxy);
     return c.body(renderInstallPs1(), 200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
   });
   return routes;

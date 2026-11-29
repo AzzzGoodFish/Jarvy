@@ -5,8 +5,8 @@ import { WebSocketServer } from "ws";
 import { TERMINAL_WS_PREFIX, TERMINAL_WS_SUFFIX } from "../../../contract/terminal.js";
 import type { ApiEnv, ApiServices } from "../context.js";
 import { jsonBody, readJson } from "../middleware/body.js";
+import { clientIpFromIncoming, IpRateLimiter, isEncryptedRequest } from "../middleware/rate-limit.js";
 import { sessionCookieName } from "./account.js";
-import { encrypted } from "../server.js";
 
 /** REST routes for persistent interactive terminals (A103). */
 export function terminalRoutes(terminals: ApiServices["terminals"]) {
@@ -42,6 +42,7 @@ export function terminalRoutes(terminals: ApiServices["terminals"]) {
 }
 
 const wsServer = new WebSocketServer({ noServer: true, maxPayload: 16 * 2 ** 20 });
+const unauthTerminalWsLimiter = new IpRateLimiter({ maxPerWindow: 30, windowMs: 60_000, burst: 15 });
 
 /** Parses a cookie value from the HTTP `Cookie` header without pulling in extra parsers. */
 function readCookie(header: string | undefined, name: string): string | undefined {
@@ -57,9 +58,15 @@ function readCookie(header: string | undefined, name: string): string | undefine
   return undefined;
 }
 
-/** Handles WebSocket upgrades for `/api/terminals/:id/ws` (A103), enforcing both owner session cookie
- * authentication and same-origin Origin checks to prevent cross-site WebSocket hijacking. */
-export function upgradeTerminal(request: IncomingMessage, socket: Duplex, head: Buffer, services: ApiServices): boolean {
+/** Handles WebSocket upgrades for `/api/terminals/:id/ws` (A103), enforcing owner session cookie auth,
+ * scheme+host Origin validation, unauth rate limiting, and session-bound revocation disconnect (F6/F13). */
+export function upgradeTerminal(
+  request: IncomingMessage,
+  socket: Duplex,
+  head: Buffer,
+  services: ApiServices,
+  trustProxy = false,
+): boolean {
   const pathname = new URL(request.url ?? "/", "http://jarvy").pathname;
   if (!pathname.startsWith(TERMINAL_WS_PREFIX) || !pathname.endsWith(TERMINAL_WS_SUFFIX)) return false;
   const id = pathname.slice(TERMINAL_WS_PREFIX.length, -TERMINAL_WS_SUFFIX.length);
@@ -67,18 +74,32 @@ export function upgradeTerminal(request: IncomingMessage, socket: Duplex, head: 
     socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
     return true;
   }
+  const ip = clientIpFromIncoming(request, trustProxy);
+  const secure = isEncryptedRequest(request, trustProxy);
   const origin = request.headers.origin;
   if (origin) {
     let sameOrigin = false;
-    try { sameOrigin = new URL(origin).host === request.headers.host; } catch { /* untrusted origin */ }
+    try {
+      const parsed = new URL(origin);
+      sameOrigin = parsed.host === request.headers.host && parsed.protocol === (secure ? "https:" : "http:");
+    } catch { /* untrusted origin */ }
     if (!sameOrigin) {
+      services.account.audit("ws_terminal_origin_denied", ip, `origin=${origin.slice(0, 120)}`);
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return true;
     }
   }
-  const cookieName = sessionCookieName(services.account.instance, encrypted(request));
+  const cookieName = sessionCookieName(services.account.instance, secure);
   const token = readCookie(request.headers.cookie, cookieName);
-  if (!services.account.authenticated(token)) {
+  const userAgent = request.headers["user-agent"] ?? "";
+  if (!token || !services.account.authenticated(token, { ip, userAgent })) {
+    const retry = unauthTerminalWsLimiter.take(ip);
+    if (retry > 0) {
+      services.account.audit("rate_limited", ip, `WS ${pathname}`);
+      socket.end(`HTTP/1.1 429 Too Many Requests\r\nRetry-After: ${retry}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      return true;
+    }
+    services.account.audit("ws_auth_failed", ip, `WS ${pathname}`);
     socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
     return true;
   }
@@ -86,6 +107,7 @@ export function upgradeTerminal(request: IncomingMessage, socket: Duplex, head: 
     socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
     return true;
   }
-  wsServer.handleUpgrade(request, socket, head, ws => services.terminals.attach(id, ws));
+  const sessionHash = services.account.sessionTokenHash(token);
+  wsServer.handleUpgrade(request, socket, head, ws => services.terminals.attach(id, ws, sessionHash));
   return true;
 }
