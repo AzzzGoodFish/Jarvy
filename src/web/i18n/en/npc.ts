@@ -21,7 +21,6 @@ export const npc = {
   "npc.pose.busy": "Retrying",
   "npc.pose.failed": "Failed",
   "npc.pose.done": "Done",
-  "npc.pose.groom": "Grooming",
   "npc.expand": "Show every step",
   "npc.collapse": "Collapse",
   "npc.panel": "This turn",

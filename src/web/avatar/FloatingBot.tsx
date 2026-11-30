@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { Bot, BotStatus } from "../../contract/bots";
 import { BotAvatar } from "./BotAvatar";
-import { MARKS, type FigureMotion } from "./motion";
+import { MARKS, pointerLook, type FigureMotion } from "./motion";
 import { BOT_COLORS } from "./palette";
 import { FigureStage } from "./stage";
 import { useActs } from "./useActs";
@@ -69,8 +69,8 @@ export function FloatingBot({ bot, chatId, status, area, avoid, lastMine, onOpen
   lastMine?: string; onOpen: () => void;
 }) {
   const button = useRef<HTMLButtonElement>(null), canvas = useRef<HTMLCanvasElement>(null);
-  const spot = useRef<Spot>(savedSpot()), drag = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
-  const moved = useRef(false), look = useRef<{ x: number; y: number } | null>(null);
+  const spot = useRef<Spot>(savedSpot()), drag = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean; lastX: number; lastY: number; lastAt: number } | null>(null);
+  const moved = useRef(false), look = useRef<{ x: number; y: number; composer?: boolean; until?: number } | null>(null);
   const [stage] = useState(() => new FigureStage()), input = stage.input, persona = stage.persona;
   const [rendering, setRendering] = useState(false);
   const layout = useRef<(() => void) | null>(null);
@@ -118,7 +118,8 @@ export function FloatingBot({ bot, chatId, status, area, avoid, lastMine, onOpen
     const typing = (event: Event) => {
       const target = event.target as HTMLElement;
       if (target.id !== "jarvy-composer") return;
-      const box = target.getBoundingClientRect(); look.current = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      const box = target.getBoundingClientRect();
+      look.current = { x: box.left + box.width / 2, y: box.top + box.height / 2, composer: true, until: performance.now() + 2600 };
     };
     window.addEventListener("pointermove", point); window.addEventListener("pointerdown", point);
     document.addEventListener("pointerout", away); document.addEventListener("input", typing); document.addEventListener("focusin", typing);
@@ -137,8 +138,18 @@ export function FloatingBot({ bot, chatId, status, area, avoid, lastMine, onOpen
       const el = button.current;
       if (!el) return;
       const box = el.getBoundingClientRect(), target = look.current;
-      input.lookX = target ? Math.max(-1, Math.min(1, (target.x - box.left - box.width / 2) / 320)) : 0;
-      input.lookY = target ? Math.max(-1, Math.min(1, (target.y - box.top - box.height / 2) / 320)) : 0;
+      if (target?.composer) {
+        if (performance.now() <= (target.until ?? 0)) {
+          input.lookX = Math.max(-1, Math.min(1, (target.x - box.left - box.width / 2) / 360));
+          input.lookY = Math.max(-1, Math.min(1, (box.top + box.height / 2 - target.y) / 360));
+        } else {
+          look.current = null;
+          input.lookX = 0; input.lookY = 0;
+        }
+      } else {
+        const [lx, ly] = pointerLook(target, box, 240);
+        input.lookX = lx; input.lookY = ly;
+      }
       // The figure turns towards the middle of the chat (the dialogue takes that side whenever it is placed). Not
       // working, it keeps its turn while it is carried, and asleep until it wakes; the first frame always takes it
       // from where the figure is.
@@ -158,13 +169,19 @@ export function FloatingBot({ bot, chatId, status, area, avoid, lastMine, onOpen
     onPointerDown={event => {
       if (event.button !== 0) return;
       const el = event.currentTarget; el.setPointerCapture(event.pointerId);
-      drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: el.offsetLeft, top: el.offsetTop, moved: false };
+      drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: el.offsetLeft, top: el.offsetTop, moved: false, lastX: event.clientX, lastY: event.clientY, lastAt: performance.now() };
     }}
     onPointerMove={event => {
       const d = drag.current; if (!d || d.id !== event.pointerId) return;
       const dx = event.clientX - d.x, dy = event.clientY - d.y;
       if (!d.moved && Math.hypot(dx, dy) < DRAG) return;
-      if (!d.moved && !reduced()) persona.carry(true, performance.now());
+      const now = performance.now();
+      if (!d.moved && !reduced()) persona.carry(true, now);
+      else if (d.moved && !reduced()) {
+        const dt = Math.max(0.008, (now - d.lastAt) / 1000);
+        persona.drag((event.clientX - d.lastX) / dt, (event.clientY - d.lastY) / dt);
+      }
+      d.lastX = event.clientX; d.lastY = event.clientY; d.lastAt = now;
       d.moved = true;
       const b = bounds(), left = Math.min(b.maxX, Math.max(b.minX, d.left + dx)), top = Math.min(b.maxY, Math.max(b.minY, d.top + dy));
       spot.current = { x: b.maxX > b.minX ? (left - b.minX) / (b.maxX - b.minX) : 0, y: b.maxY > b.minY ? (top - b.minY) / (b.maxY - b.minY) : 0 };
@@ -176,7 +193,7 @@ export function FloatingBot({ bot, chatId, status, area, avoid, lastMine, onOpen
       if (d.moved) { localStorage.setItem(KEY, JSON.stringify(spot.current)); if (!reduced()) persona.carry(false, performance.now()); }
     }}
     onPointerCancel={() => { drag.current = null; if (!reduced()) persona.carry(false, performance.now()); }}
-    onClick={() => { if (moved.current) { moved.current = false; return; } if (!reduced()) persona.play("poke", performance.now()); if (npc.canRecap) npc.showRecap(); else onOpen(); }}
+    onClick={() => { if (moved.current) { moved.current = false; return; } if (!reduced()) persona.poke(performance.now()); if (npc.canRecap) npc.showRecap(); else onOpen(); }}
     style={{ "--jv-avatar-size": "100%" } as CSSProperties}>
     <canvas ref={canvas} aria-hidden="true" style={{ inset: `${-ROOM * 100}%`, width: `${(1 + 2 * ROOM) * 100}%`, height: `${(1 + 2 * ROOM) * 100}%` }}/>
     {/* Still (no WebGL, or none on a GPU: A88), it keeps its mood, its sleep and the mark of what it is doing. */}

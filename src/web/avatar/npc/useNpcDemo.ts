@@ -11,7 +11,7 @@ export type StepState = "running" | "ok" | "failed";
 export interface NpcStep extends Omit<ScriptStep, "ms" | "failed" | "replies"> {
   id: number; state: StepState; startedAt: number; endedAt: number | null; typed: number; answer?: { value: string; label: Key };
 }
-type Phase = "before" | "turn" | "stretch" | "idle" | "groom";
+type Phase = "before" | "turn" | "stretch" | "idle";
 interface View { steps: NpcStep[]; phase: Phase; startedAt: number; endedAt: number | null; flash: { mood: BotMood; until: number } | null; shake: number; recapUntil: number; }
 const FRESH: View = { steps: [], phase: "before", startedAt: 0, endedAt: null, flash: null, shake: 0, recapUntil: 0 };
 const TYPE_MS = 40, RECAP_MS = 6000, FADE_MS = 500;
@@ -64,7 +64,7 @@ export function useNpcDemo(enabled: boolean, initialMood: BotMood) {
       setView(v => ({ ...v, phase: "stretch", endedAt: end, recapUntil: end + RECAP_MS }));
       if (end - start > 20_000) flash("happy", 3200);
       await wait(2200);
-      for (;;) { setView(v => ({ ...v, phase: "idle" })); await wait(9000); setView(v => ({ ...v, phase: "groom" })); await wait(2800); }
+      setView(v => ({ ...v, phase: "idle" }));
     })().catch(error => { if (!(error instanceof Stopped)) throw error; });
     return () => { alive = false; for (const timer of timers) clearTimeout(timer); answer.current?.(""); };
   }, [enabled, round, poseKey]);
@@ -78,7 +78,7 @@ export function useNpcDemo(enabled: boolean, initialMood: BotMood) {
   const pose = POSES.find(item => item.key === poseKey) ?? null, now = Date.now();
   const current = pose ? null : view.phase === "turn" ? [...view.steps].reverse().find(step => step.state === "running") ?? null : null;
   const motion: FigureMotion = pose ? pose.motion : current ? MOTION[current.kind]
-    : view.phase === "stretch" ? "stretch" : view.phase === "groom" ? "groom" : view.phase === "turn" ? "think" : "idle";
+    : view.phase === "stretch" ? "stretch" : view.phase === "turn" ? "think" : "idle";
   const flashing = view.flash && view.flash.until > now ? view.flash.mood : null;
   const recap = view.endedAt !== null && now < view.recapUntil;
   // What the dialogue shows: the running step (or the one that just ended, until the next starts), or a pose's line.
