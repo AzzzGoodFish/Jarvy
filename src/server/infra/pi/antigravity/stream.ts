@@ -1,6 +1,6 @@
 import { calculateCost, clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type AssistantMessageEventStream, type Model,
-  type SimpleStreamOptions, type TextContent, type ThinkingContent, type ToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
-import { isThinkingPart, mapStopReasonString, retainThoughtSignature } from "@earendil-works/pi-ai/api/google-shared";
+  type SimpleStreamOptions, type StopReason, type TextContent, type ThinkingContent, type ToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
+import { isThinkingPart, retainThoughtSignature } from "@earendil-works/pi-ai/api/google-shared";
 import { headersToRecord, providerHeadersToRecord } from "@earendil-works/pi-ai/utils/headers";
 import { apiHeaders, ENDPOINTS, errorMessage, isRecord } from "./client.js";
 import { attemptSession } from "./envelope.js";
@@ -196,6 +196,12 @@ async function read(response: Response, stream: AssistantMessageEventStream, out
   } finally { signal?.removeEventListener("abort", cancel); }
   close();
   return content;
+}
+
+function mapStopReasonString(reason: string): StopReason {
+  if (reason === "STOP") return "stop";
+  if (reason === "MAX_TOKENS" || reason === "CONTINUATION") return "length";
+  return "error";
 }
 
 function wait(ms: number, signal?: AbortSignal): Promise<void> {
