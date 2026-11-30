@@ -4,15 +4,11 @@ import { resolve } from "node:path";
 import {
   daemonLogPath, removePidFile, runningDaemon, signalDaemonReady, startDaemon, stopDaemon, writePidFile,
 } from "../common/daemon.js";
-import { compareSemver } from "../contract/update.js";
 import {
   defaultNodeConfigDir, enrollClient, ensureClientPaired, loadClientConfig, pairClient, removeClientConfig,
   runClientForeground,
 } from "./client-cli.js";
-import {
-  clientCurrentVersion, clientInstallKind, fetchServerUpdateInfo, installNodeNpmVersion, NODE_PACKAGE_NAME,
-  updateStandaloneNodeBundle,
-} from "./updater.js";
+import { clientCurrentVersion, clientInstallKind, updateStandaloneNodeBundle } from "./updater.js";
 
 const NODE_PID = "node.pid";
 const NODE_LOG = "node.log";
@@ -21,7 +17,7 @@ const LOG_PREFIX = "jarvy-node: ";
 const VALUE_FLAGS = [
   "--config-dir", "--server", "--token", "--fingerprint", "--name",
   "--sandbox-image", "--max-sandboxes", "--idle-pause-min", "--idle-reclaim-min",
-  "--version", "-n",
+  "-n",
 ];
 
 function optionalOption(args: string[], flag: string): string | undefined {
@@ -51,9 +47,13 @@ function positiveInt(raw: string | undefined, flag: string): number | undefined 
   return n;
 }
 
+function formatVersionLabel(ver: string): string {
+  return /^\d+\./.test(ver) ? `v${ver}` : ver;
+}
+
 function printHelp(): void {
   console.log([
-    `jarvy-node v${clientCurrentVersion()} — Jarvy compute node CLI (Docker + KVM/libvirt sandboxes & host access)`,
+    `jarvy-node ${formatVersionLabel(clientCurrentVersion())} — Jarvy compute node CLI (Docker + KVM/libvirt sandboxes & host access)`,
     "",
     "Usage: jarvy-node <command> [options]",
     "",
@@ -66,7 +66,7 @@ function printHelp(): void {
     "  status                               Show node status, paired server, and log path",
     "  logs   [-n <lines>] [-f]             Show or follow the background node log",
     "  logout                               Stop the node and remove local pairing credentials",
-    "  update [--check] [--version <ver>]   Check for or install the latest jarvy-node release",
+    "  update [--check]                     Check for or sync the latest jarvy-node bundle from the paired server",
     "",
     "Options:",
     "  --server <url>            Jarvy server URL (alternative to positional <server-url>)",
@@ -128,66 +128,28 @@ async function handleLogs(dir: string, rest: string[]): Promise<void> {
   });
 }
 
-async function fetchNpmLatestVersion(): Promise<string> {
-  const registry = (process.env.JARVY_NPM_REGISTRY || "https://registry.npmjs.org").replace(/\/+$/, "");
-  const res = await fetch(`${registry}/${encodeURIComponent(NODE_PACKAGE_NAME)}/latest`, {
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) throw new Error(`Registry answered ${res.status} for ${NODE_PACKAGE_NAME}`);
-  const data = await res.json() as { version?: string };
-  if (!data.version) throw new Error("Registry response did not include a version");
-  return data.version;
-}
-
 async function handleUpdate(dir: string, rest: string[]): Promise<void> {
   const checkOnly = rest.includes("--check");
-  const explicitVer = optionalOption(rest, "--version")?.trim();
-  const current = clientCurrentVersion();
+  const current = formatVersionLabel(clientCurrentVersion());
   const kind = clientInstallKind();
   const saved = await loadClientConfig(dir);
 
   if (kind === "git") {
-    throw new Error(`jarvy-node v${current} is running from a git checkout. Update with: git pull && npm run build`);
+    throw new Error(`jarvy-node (${current}) is running from a git checkout. Update with: git pull && npm run build`);
   }
+  if (!saved) throw new Error("Not paired yet; run `jarvy-node join <server-url> --token <token>` first.");
 
-  if (kind === "standalone") {
-    if (!saved) throw new Error("Not paired yet; run `jarvy-node join <server-url> --token <token>` first.");
-    const result = await updateStandaloneNodeBundle(saved.server, { ca: saved.ca }, saved.token, checkOnly);
-    if (!result.updated) {
-      console.log(`jarvy-node is already up to date (v${current}).`);
-      return;
-    }
-    const label = result.version ? `v${result.version}` : "the latest server bundle";
-    if (checkOnly) {
-      console.log(`Update available: ${label} (current: v${current}). Run \`jarvy-node update\` to install.`);
-      return;
-    }
-    console.log(`Updated standalone jarvy-node to ${label}.`);
-  } else {
-    let target = explicitVer;
-    if (!target && saved) {
-      const info = await fetchServerUpdateInfo(saved.server, { ca: saved.ca }, saved.token);
-      if (info) {
-        target = info.latestVersion && compareSemver(info.latestVersion, info.currentVersion) > 0
-          ? info.latestVersion
-          : info.currentVersion;
-      }
-    }
-    if (!target) target = await fetchNpmLatestVersion();
-    const newer = current === "0.0.0" || compareSemver(target, current) > 0;
-    if (!explicitVer && !newer) {
-      console.log(`jarvy-node is already up to date (v${current}).`);
-      return;
-    }
-    if (checkOnly) {
-      console.log(`Update available: v${target} (current: v${current}). Run \`jarvy-node update\` to install.`);
-      return;
-    }
-    console.log(`Installing ${NODE_PACKAGE_NAME}@${target} (current: v${current})...`);
-    await installNodeNpmVersion(target);
-    console.log(`Installed ${NODE_PACKAGE_NAME}@${target}.`);
+  const result = await updateStandaloneNodeBundle(saved.server, { ca: saved.ca }, saved.token, checkOnly);
+  if (!result.updated) {
+    console.log(`jarvy-node is already up to date (${current}).`);
+    return;
   }
+  const label = result.version ? `v${result.version}` : "the latest server bundle";
+  if (checkOnly) {
+    console.log(`Update available: ${label} (current: ${current}). Run \`jarvy-node update\` to install.`);
+    return;
+  }
+  console.log(`Updated jarvy-node to ${label}.`);
 
   const running = runningDaemon(dir, NODE_PID);
   if (running) {

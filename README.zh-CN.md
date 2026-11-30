@@ -27,7 +27,7 @@
 </p>
 
 - **无状态控制面（`jarvy server`）** — 默认本地 SQLite，接入 S3 自动启用客户端 AES-256-GCM 加密同步与单写者租约。
-- **远程算力池（`jarvy-node`）** — 零依赖独立 CLI（`@goodfish/jarvy-node`），反向 WSS 按需调度 Docker 容器与 KVM 虚拟机，预签名直传工作区到 S3。
+- **远程算力池（`jarvy-node`）** — 服务端直发的零依赖单文件 CLI（~260 KB），反向 WSS 按需调度 Docker 容器与 KVM 虚拟机，预签名直传工作区到 S3。
 - **轻量远程主机（`jarvy-agent`）** — ~5.5 MB 单文件 Go 二进制（Linux / macOS / Windows），一次性配对码免密接入。
 
 ## 核心特性
@@ -52,11 +52,9 @@
 npm install -g @goodfish/jarvy
 jarvy server init                      # 初始化管理员用户名与密码
 jarvy server start                     # 后台启动控制面（http://127.0.0.1:8080）
-npm install -g @goodfish/jarvy-node    # 可选：独立的 Docker/KVM 算力节点 CLI
-jarvy-node join <url> --token <token>  # 使用「环境 → 添加」签发的一次性凭证接入
 ```
 
-打开 `http://127.0.0.1:8080`，在 **设置** 中添加模型服务商，即可和第一个 Bot（**Jarvy**）开始对话。如需接入无 Node 的远程主机，在 **环境 → 添加 → 桌面 / 主机** 复制一次性 `jarvy-agent` 配对命令即可。
+打开 `http://127.0.0.1:8080`，在 **设置** 中添加模型服务商，即可和第一个 Bot（**Jarvy**）开始对话。如需接入算力节点（`jarvy-node`）或无 Node 远程主机（`jarvy-agent`），在 **环境 → 添加** 复制服务端签发的一键配对命令即可。
 
 <details>
 <summary><b>CLI 命令与常用选项</b></summary>

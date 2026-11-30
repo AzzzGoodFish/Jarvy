@@ -45,7 +45,7 @@ export function DeviceConnect({ mode }: { mode: "compute" | "host" }) {
       pairing?.fingerprint ? `--fingerprint ${pairing.fingerprint}` : "",
       pairing?.name ? `--name ${shQuote(pairing.name)}` : "",
     ].filter(Boolean).join(" ");
-    const npmJoin = [
+    const existingJoin = [
       `jarvy-node join ${origin}`,
       pairing ? `--token ${pairing.token}` : "",
       pairing?.fingerprint ? `--fingerprint ${pairing.fingerprint}` : "",
@@ -73,8 +73,8 @@ export function DeviceConnect({ mode }: { mode: "compute" | "host" }) {
           <p className="jv-hint">{t("devices.agentTokenMeta")}</p>
           <h4 className="jv-secret-heading">{t("devices.nodeInstallOneLine")}</h4>
           <MachineKeyLine publicKey={installNodeSh}/>
-          <h4 className="jv-secret-heading">{t("devices.nodeNpmCli")}</h4>
-          <MachineKeyLine publicKey={npmJoin}/>
+          <h4 className="jv-secret-heading">{t("devices.nodeAlreadyInstalled")}</h4>
+          <MachineKeyLine publicKey={existingJoin}/>
           <p className="jv-hint">{t("devices.nodeLifecycleHint")}</p>
         </>}
         <p className="jv-hint">{t("devices.nodeVmHint")}</p>
