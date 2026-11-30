@@ -5,11 +5,23 @@ import { chmod, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { compareSemver } from "../../src/contract/update.js";
+import { compareSemver, type UpdateStatus } from "../../src/contract/update.js";
 import type { DesktopUpdatePhase, DesktopUpdateProgress, DesktopUpdateStatus } from "../../src/contract/desktop.js";
-import { fetchServerUpdateInfo } from "../../src/connect/updater.js";
-import type { Trust } from "../../src/connect/connector.js";
+import { call, type Trust } from "../../src/connect/connector.js";
 import { say } from "./text.js";
+
+/** Queries the paired Jarvy server's `/api/system/update` using the device token. */
+async function fetchServerUpdateInfo(server: string, trust: Trust, token: string): Promise<UpdateStatus | null> {
+  try {
+    const res = await call(server, trust, "GET", "/api/system/update", {
+      headers: { Authorization: `Device ${token}` },
+    });
+    if (res.status !== 200) return null;
+    return JSON.parse(res.body.toString("utf8")) as UpdateStatus;
+  } catch {
+    return null;
+  }
+}
 
 const REPO_RELEASES_API = "https://api.github.com/repos/AzzzGoodFish/Jarvy/releases/latest";
 const REPO_RELEASES_URL = "https://github.com/AzzzGoodFish/Jarvy/releases";
