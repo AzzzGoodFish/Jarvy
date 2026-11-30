@@ -2,6 +2,19 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.22.1 — 2026-11-30
+
+The database stays at v38 when upgrading from 0.22.0. A server restart ends open terminal sessions.
+
+### Changed
+
+- **Organic cat avatar motion and 3D spherical face rendering.** Replaces discontinuous pose transitions with a 120 Hz fixed-timestep spring pipeline (`eyes → head → ears` biological lag, velocity-preserving interruptions, and round mochi-like squash elasticity), wraps facial features onto the 3D head ellipsoid with continuous eye closure and mouth transitions, adds real-cat clips (`pounce` on task start, `startle` on failure, and `purr` on repeat poke or completed long turns), redesigns `think` (alternating head tilts with ear flicks) and `yawn` (petite rounded mouth), replaces vertical drag-stretch with round velocity-coupled inertia, scopes cursor gaze tracking to the area near the cat, adds Home canvas headroom so hops never clip the ears, and fixes dropped clip beats.
+- **Pi Agent SDK 1.7.0.** Upgrades `@earendil-works/*` (`pi-ai`, `pi-coding-agent`, `pi-durable`, `pi-env`, `pi-mcp`, `chord`) from `1.2.0` to `1.7.0`.
+
+### Fixed
+
+- **Stealth API Gate key path on `jarvy server`.** Resolves the auto-generated `--api-gate` key file inside the data directory rather than alongside the SQLite database file path, fixing startup when `--api-gate` is enabled without `--api-gate-key`.
+
 ## 0.22.0 — 2026-11-29
 
 **Before upgrading:** let active Bot work finish and back up the data directory and the separate master key. The first start upgrades the database from v37 to v38 to record active session telemetry (IP, GeoIP location, client device/browser, and activity state). Existing chats, secrets, environments, and grants stay in place. A server restart ends open terminal sessions. To roll back, restore the pre-upgrade backup with the previous version.

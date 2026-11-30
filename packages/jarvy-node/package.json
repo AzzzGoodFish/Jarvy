@@ -1,6 +1,6 @@
 {
   "name": "@goodfish/jarvy-node",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "description": "Standalone compute node CLI for Jarvy: hosts Docker and KVM/libvirt sandboxes plus grant-gated host access over outbound WSS.",
   "keywords": [
     "jarvy",
