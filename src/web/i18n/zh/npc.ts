@@ -24,7 +24,6 @@ export const npc: Part<typeof en> = {
   "npc.pose.busy": "重试",
   "npc.pose.failed": "报错",
   "npc.pose.done": "做完了",
-  "npc.pose.groom": "舔爪子",
   "npc.expand": "展开过程",
   "npc.collapse": "收起",
   "npc.panel": "这一轮",

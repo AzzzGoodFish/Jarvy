@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Bot, BotStatus } from "../../contract/bots";
 import type { BotColor, BotMood } from "../../contract/models";
 import { motionOf } from "../avatar/FloatingBot";
+import { pointerLook } from "../avatar/motion";
 import { BOT_COLORS } from "../avatar/palette";
 import { FigureStage } from "../avatar/stage";
 
@@ -24,10 +25,11 @@ export function useAgentFigure(bot: Bot | undefined, status: BotStatus | undefin
     window.addEventListener("pointermove", move);
     stage.onFrame = () => {
       const cat = stage.largest();
-      if (!cat || pointer.x < 0) return;
-      const box = cat.getBoundingClientRect(), reach = box.width > 100 ? 320 : 220;
-      stage.input.lookX = Math.max(-1, Math.min(1, (pointer.x - box.left - box.width / 2) / reach));
-      stage.input.lookY = Math.max(-1, Math.min(1, (pointer.y - box.top - box.height / 2) / reach));
+      if (!cat) return;
+      const box = cat.getBoundingClientRect();
+      const [lx, ly] = pointerLook(pointer.x < 0 ? null : pointer, box, box.width > 100 ? 340 : 180);
+      stage.input.lookX = lx;
+      stage.input.lookY = ly;
     };
     setLive(stage.start());
     return () => { window.removeEventListener("pointermove", move); stage.onFrame = null; stage.stop(); };

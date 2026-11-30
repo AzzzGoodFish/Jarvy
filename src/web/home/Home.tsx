@@ -17,6 +17,8 @@ import { CallMark, type Call } from "./call";
 import { Dock } from "./Dock";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** Canvas overflow room around the Home cat box so hops and spins never clip the crown or ear tips. */
+const HOME_ROOM = .22, HOME_ZOOM = .9;
 /** The dialogue comes out on the cat's right when there is room, as it does when the DM's cat faces into the chat. */
 const RIGHT = () => 1;
 
@@ -52,13 +54,13 @@ export function Home({ bot, chat, status, figure, call, onSeen, meId, members, d
     // A question here is answered in the DM, which the hint goes to.
     : npc.view.shown?.icon === "ask" && !npc.view.shown.to ? { ...npc.view, shown: { ...npc.view.shown, hint: t("home.answerInDm") } } : npc.view;
   function poke() {
-    if (!reduced()) stage.persona.play("poke", performance.now());
+    if (!reduced()) stage.persona.poke(performance.now());
     if (call === "reply") opener.current?.();
     else if (call === "ask") onOpenDm();
     else if (call === "error") { onSeen(); setTold(failure); }
     else if (npc.canRecap) npc.showRecap(); else onBotInfo();
   }
-  useEffect(() => canvas.current && figure.live ? stage.add(canvas.current, .9) : undefined, [figure.live]);
+  useEffect(() => canvas.current && figure.live ? stage.add(canvas.current, HOME_ZOOM / (1 + 2 * HOME_ROOM)) : undefined, [figure.live]);
   // The page moves under the dialogue when the window resizes or the box opens.
   useLayoutEffect(() => {
     const observer = new ResizeObserver(() => layout.current?.());
@@ -70,7 +72,7 @@ export function Home({ bot, chat, status, figure, call, onSeen, meId, members, d
     <div ref={cat} className="jv-home-figure">
       <button type="button" className="jv-home-cat" data-still={!figure.live || undefined} title={bot.name} onClick={poke}
         aria-label={call ? `${t(`home.call.${call}`)}, ${bot.name}` : t("avatar.openInfo", { name: bot.name })}>
-        {figure.live ? <canvas ref={canvas} aria-hidden="true"/> : <BotAvatar color={bot.color} mood={call === "error" ? "dizzy" : npc.mood} size={168} crown={bot.agent} asleep={npc.motion === "sleep"}/>}
+        {figure.live ? <canvas ref={canvas} aria-hidden="true" style={{ inset: `${-HOME_ROOM * 100}%`, width: `${(1 + 2 * HOME_ROOM) * 100}%`, height: `${(1 + 2 * HOME_ROOM) * 100}%` }}/> : <BotAvatar color={bot.color} mood={call === "error" ? "dizzy" : npc.mood} size={168} crown={bot.agent} asleep={npc.motion === "sleep"}/>}
         {/* One mark at a time: what it has for you before what it is doing. */}
         {call ? <CallMark call={call}/> : <FigureMark motion={npc.motion}/>}
       </button>

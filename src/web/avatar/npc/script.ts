@@ -64,5 +64,4 @@ export const POSES: readonly Pose[] = [
   { key: "busy", label: "npc.pose.busy", motion: "busy" },
   { key: "failed", label: "npc.pose.failed", motion: "idle", mood: "dizzy", shake: true, step: { kind: "run", target: BUILD, failed: true } },
   { key: "done", label: "npc.pose.done", motion: "stretch", mood: "happy", done: true },
-  { key: "groom", label: "npc.pose.groom", motion: "groom" },
 ];
