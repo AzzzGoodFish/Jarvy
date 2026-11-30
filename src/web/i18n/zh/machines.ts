@@ -123,7 +123,7 @@ export const machines: Part<typeof en> = {
   "devices.nodeQuickHint": "生成一次性临时接入命令，将装有 Node 22+ 与 Docker 的 Linux/macOS 机器接入算力池；接入后既可托管隔离沙箱，也可按需授权给 Bot 作为宿主机使用。",
   "devices.nodeNameLabel": "节点名称（可选）",
   "devices.nodeInstallOneLine": "一键安装并接入（macOS 和 Linux）",
-  "devices.nodeNpmCli": "已通过 npm 安装（npm i -g @goodfish/jarvy-node）",
+  "devices.nodeAlreadyInstalled": "已安装 jarvy-node（直接配对）",
   "devices.nodeLifecycleHint": "接入后可在节点上随时通过 jarvy-node on / off / status / logs / update 管理。",
   "devices.nodeVmHint": "如需在该节点运行 Linux 虚拟机沙箱，目标机需为支持 /dev/kvm、libvirt 与 QEMU 的 Linux 主机。",
   "devices.agentQuickTitle": "一键免密接入（零 Node 依赖，推荐）",

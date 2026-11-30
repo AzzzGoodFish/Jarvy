@@ -120,7 +120,7 @@ export const machines = {
   "devices.nodeQuickHint": "Generate a single-use join command for a Linux or macOS machine with Node 22+ and Docker. Once joined, it provides isolated sandboxes to the compute pool and can also be granted to Bots as a host environment.",
   "devices.nodeNameLabel": "Node name (optional)",
   "devices.nodeInstallOneLine": "One-line install & join (macOS and Linux)",
-  "devices.nodeNpmCli": "Already installed via npm (npm i -g @goodfish/jarvy-node)",
+  "devices.nodeAlreadyInstalled": "Already installed (re-pair with jarvy-node)",
   "devices.nodeLifecycleHint": "Manage anytime on that node with: jarvy-node on | off | status | logs | update",
   "devices.nodeVmHint": "To also run Linux VM sandboxes on this node, use a Linux host with /dev/kvm, libvirt, and QEMU installed.",
   "devices.agentQuickTitle": "One-line quick join (zero Node required)",

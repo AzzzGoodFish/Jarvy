@@ -27,7 +27,7 @@ Run everything on one machine, or split Jarvy across a stateless control plane, 
 </p>
 
 - **Control Plane (`jarvy server`)** — Local SQLite or stateless VPS paired with client-side AES-256-GCM S3 sync & single-writer lease.
-- **Compute Pool (`jarvy-node`)** — Standalone zero-dependency CLI (`@goodfish/jarvy-node`) hosting remote Docker containers & KVM VMs over outbound WSS, syncing workspaces directly to S3 via pre-signed URLs.
+- **Compute Pool (`jarvy-node`)** — Server-served zero-dependency CLI (~260 KB single file) hosting remote Docker containers & KVM VMs over outbound WSS, syncing workspaces directly to S3 via pre-signed URLs.
 - **Zero-Node Hosts (`jarvy-agent`)** — ~5.5 MB Go binary for Linux, macOS, and Windows with one-time pairing tokens.
 
 ## Highlights
@@ -52,11 +52,9 @@ Requires Node.js 24 (22.19+ works). Docker is optional.
 npm install -g @goodfish/jarvy
 jarvy server init                      # set owner username & password
 jarvy server start                     # start control plane (http://127.0.0.1:8080)
-npm install -g @goodfish/jarvy-node    # optional: standalone Docker/KVM compute node CLI
-jarvy-node join <url> --token <token>  # join using a one-time token from Environments → Add
 ```
 
-Open `http://127.0.0.1:8080`, add a model provider in **Settings**, and talk to your first Bot (**Jarvy**). To pair a lightweight machine without Node, open **Environments → Add → Desktop / Host** to copy a one-time `jarvy-agent` command.
+Open `http://127.0.0.1:8080`, add a model provider in **Settings**, and talk to your first Bot (**Jarvy**). To connect a compute node (`jarvy-node`) or a lightweight machine without Node (`jarvy-agent`), open **Environments → Add** and copy the one-line join command served directly by your Jarvy server.
 
 <details>
 <summary><b>CLI Commands & Options</b></summary>

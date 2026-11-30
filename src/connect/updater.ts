@@ -1,20 +1,15 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { chmod, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { DEVICE_NODE_PATH } from "../contract/device.js";
-import { compareSemver, type UpdateStatus } from "../contract/update.js";
 import { call, type Trust } from "./connector.js";
 
-declare const __JARVY_NODE_VERSION__: string | undefined;
+export type NodeInstallKind = "git" | "standalone";
 
-const execFileAsync = promisify(execFile);
-export const NODE_PACKAGE_NAME = "@goodfish/jarvy-node";
-
-export type NodeInstallKind = "git" | "npm" | "standalone";
+let cachedBuildId: string | null = null;
 
 export function clientPackageRoot(): string | null {
   let dir = dirname(fileURLToPath(import.meta.url));
@@ -27,49 +22,32 @@ export function clientPackageRoot(): string | null {
   return null;
 }
 
-export function clientCurrentVersion(): string {
-  if (typeof __JARVY_NODE_VERSION__ === "string" && __JARVY_NODE_VERSION__) return __JARVY_NODE_VERSION__;
-  const root = clientPackageRoot();
-  if (root) {
-    try {
-      const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as { version?: string };
-      if (pkg.version) return pkg.version;
-    } catch { /* ignore */ }
-  }
-  return "0.0.0";
-}
-
 export function clientInstallKind(): NodeInstallKind {
   const root = clientPackageRoot();
-  if (root) {
-    if (existsSync(resolve(root, ".git")) || existsSync(resolve(root, "../..", ".git"))) return "git";
-    try {
-      const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as { name?: string };
-      if (pkg.name === NODE_PACKAGE_NAME) return "npm";
-    } catch { /* ignore */ }
-  }
+  if (root && (existsSync(resolve(root, ".git")) || existsSync(resolve(root, "../..", ".git")))) return "git";
   return "standalone";
 }
 
-/** Queries the paired Jarvy server's `/api/system/update` using the device token to learn about releases without needing direct Internet access. */
-export async function fetchServerUpdateInfo(server: string, trust: Trust, token: string): Promise<UpdateStatus | null> {
-  try {
-    const res = await call(server, trust, "GET", "/api/system/update", {
-      headers: { Authorization: `Device ${token}` },
-    });
-    if (res.status !== 200) return null;
-    return JSON.parse(res.body.toString("utf8")) as UpdateStatus;
-  } catch {
-    return null;
+/** Content-addressed build ID for standalone `jarvy-node.mjs` (first 8 hex chars of its SHA-256), or `package.json` version in a git checkout. */
+export function clientCurrentVersion(): string {
+  if (clientInstallKind() === "git") {
+    const root = clientPackageRoot();
+    if (root) {
+      try {
+        const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as { version?: string };
+        if (pkg.version) return pkg.version;
+      } catch { /* ignore */ }
+    }
+    return "0.0.0";
   }
-}
-
-export async function installNodeNpmVersion(version: string): Promise<void> {
-  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error(`Invalid version: ${version}`);
-  const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
-  const args = ["install", "-g", `${NODE_PACKAGE_NAME}@${version}`];
-  if (process.env.JARVY_NPM_REGISTRY) args.push(`--registry=${process.env.JARVY_NPM_REGISTRY}`);
-  await execFileAsync(npmBin, args, { timeout: 180_000, maxBuffer: 4 * 1024 * 1024 });
+  if (cachedBuildId) return cachedBuildId;
+  try {
+    const scriptPath = realpathSync(fileURLToPath(import.meta.url));
+    cachedBuildId = createHash("sha256").update(readFileSync(scriptPath)).digest("hex").slice(0, 8);
+    return cachedBuildId;
+  } catch {
+    return "0.0.0";
+  }
 }
 
 /** Downloads and atomically replaces the standalone `jarvy-node` bundle served by the paired Jarvy server (A115). */
@@ -123,13 +101,12 @@ export interface ClientAutoUpdaterOptions {
   log?: (msg: string) => void;
 }
 
-/** Idle auto-updater for `jarvy-node` (A113, A115): updates via npm (`@goodfish/jarvy-node`) or standalone
- * server bundle (`/api/devices/node.mjs`), skips git checkouts, waits until idle, and restarts without stopping sandboxes/VMs. */
+/** Idle auto-updater for `jarvy-node` (A113, A115): checks the paired server's `/api/devices/node.mjs` via ETag/SHA-256,
+ * skips git checkouts and unchanged bundles (304), waits until idle, and restarts without stopping sandboxes/VMs. */
 export class ClientAutoUpdater {
   private timer: NodeJS.Timeout | null = null;
   private waitIdleTimer: NodeJS.Timeout | null = null;
   private running = false;
-  private noticedVersion: string | null = null;
   private stopped = false;
 
   constructor(private readonly opts: ClientAutoUpdaterOptions) {}
@@ -146,65 +123,24 @@ export class ClientAutoUpdater {
     if (this.waitIdleTimer) { clearTimeout(this.waitIdleTimer); this.waitIdleTimer = null; }
   }
 
-  notifyServerVersion(serverVersion?: string): void {
+  notifyServerVersion(_serverVersion?: string): void {
     if (this.stopped) return;
-    const current = clientCurrentVersion();
-    if (serverVersion && current !== "0.0.0" && compareSemver(serverVersion, current) > 0) {
-      void this.scheduleUpdate(serverVersion);
-      return;
-    }
     void this.check();
   }
 
   async check(): Promise<void> {
     if (this.stopped || this.running) return;
-    const kind = clientInstallKind();
-    if (kind === "standalone") {
-      try {
-        const res = await updateStandaloneNodeBundle(this.opts.server, this.opts.trust, this.opts.token, true);
-        if (res.updated) await this.scheduleUpdate(res.version ?? "latest");
-      } catch { /* ignore transient check error */ }
-      return;
-    }
-    const current = clientCurrentVersion();
-    if (current === "0.0.0") return;
-    const info = await fetchServerUpdateInfo(this.opts.server, this.opts.trust, this.opts.token);
-    if (!info) return;
-    const candidate = info.latestVersion && compareSemver(info.latestVersion, info.currentVersion) > 0
-      ? info.latestVersion
-      : info.currentVersion;
-    if (candidate && compareSemver(candidate, current) > 0) {
-      await this.scheduleUpdate(candidate);
-    }
-  }
-
-  private async scheduleUpdate(targetVersion: string): Promise<void> {
-    if (this.stopped || this.running) return;
-    const log = this.opts.log ?? console.log;
-    const kind = clientInstallKind();
-    if (kind === "git") {
-      if (this.noticedVersion !== targetVersion) {
-        this.noticedVersion = targetVersion;
-        log(`[update] Jarvy v${targetVersion} is available (running from git checkout; update manually with git pull && npm run build)`);
-      }
-      return;
-    }
+    if (clientInstallKind() === "git") return;
     this.running = true;
+    const log = this.opts.log ?? console.log;
     try {
-      if (kind === "standalone") {
-        log(`[update] downloading updated jarvy-node bundle (${targetVersion})...`);
-        const res = await updateStandaloneNodeBundle(this.opts.server, this.opts.trust, this.opts.token, false);
-        if (!res.updated) { this.running = false; return; }
-        log(`[update] updated standalone jarvy-node${res.version ? ` to v${res.version}` : ""}; waiting for idle before graceful restart...`);
-      } else {
-        log(`[update] installing ${NODE_PACKAGE_NAME}@${targetVersion}...`);
-        await installNodeNpmVersion(targetVersion);
-        log(`[update] installed ${NODE_PACKAGE_NAME}@${targetVersion}; waiting for idle before graceful restart...`);
-      }
+      const res = await updateStandaloneNodeBundle(this.opts.server, this.opts.trust, this.opts.token, false);
+      if (!res.updated) { this.running = false; return; }
+      log(`[update] updated jarvy-node${res.version ? ` to v${res.version}` : ""}; waiting for idle before graceful restart...`);
       this.waitUntilIdleAndRestart();
     } catch (error) {
       this.running = false;
-      log(`[update] auto-update failed: ${error instanceof Error ? error.message : String(error)}`);
+      log(`[update] auto-update check failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 

@@ -107,7 +107,7 @@ function printRootHelp(): void {
     "  jarvy server gate-key [--rotate] [--data-dir <path>]             Show or rotate the stealth --api-gate key",
     "  jarvy server update  [--data-dir <path>] [--check]               Check for or install the latest Jarvy release",
     "",
-    "Compute nodes use the standalone `jarvy-node` CLI (@goodfish/jarvy-node); remote hosts use `jarvy-agent`.",
+    "Compute nodes use `jarvy-node` (installed from the server via Environments → Add → Compute node); remote hosts use `jarvy-agent`.",
     "Run `jarvy server --help` for server details.",
   ].join("\n"));
 }
@@ -309,7 +309,7 @@ async function main(): Promise<void> {
   }
   if (role === "server") return handleServer(args.slice(1));
   if (role === "client") {
-    throw new Error('"jarvy client" has moved to the standalone "jarvy-node" CLI. Install with: npm install -g @goodfish/jarvy-node (or use Environments → Add → Compute node).');
+    throw new Error('"jarvy client" has moved to `jarvy-node`. Install it from Environments → Add → Compute node.');
   }
   throw new Error(`Unknown command: ${role}. Expected "server" (run \`jarvy --help\`).`);
 }
