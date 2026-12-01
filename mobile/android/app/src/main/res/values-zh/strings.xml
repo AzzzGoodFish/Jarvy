@@ -5,7 +5,7 @@
     <string name="setup_subtitle">扫描桌面端「设置 → 安全」中的配对二维码一键接入，或手动输入服务器地址。</string>
     <string name="setup_scan_qr">扫码一键配对</string>
     <string name="setup_or_manual">或手动填写</string>
-    <string name="setup_server_hint">服务器地址（如 https://123.56.206.172）</string>
+    <string name="setup_server_hint">服务器地址（如 https://jarvy.example.com）</string>
     <string name="setup_gate_hint">隐身门控密钥 Gate Key（开启 --api-gate 时填写）</string>
     <string name="setup_connect">连接</string>
     <string name="setup_probing">正在连接…</string>
@@ -23,4 +23,12 @@
     <string name="bridge_error_title">连接已中断</string>
     <string name="bridge_retry">重试</string>
     <string name="bridge_switch_server">切换服务器</string>
+    <string name="notif_channel_service">后台推送连接</string>
+    <string name="notif_channel_messages">消息提醒</string>
+    <string name="notif_channel_approvals">审批与确认卡片</string>
+    <string name="notif_service_title">Jarvy 后台连接中</string>
+    <string name="notif_service_body">正在接收消息与 Bot 操作确认提醒</string>
+    <string name="notif_approval_title">需要你确认</string>
+    <string name="notif_approval_body">有 Bot 正在等待你审批操作或回答问题</string>
+    <string name="notif_attachment">发送了一条附件</string>
 </resources>

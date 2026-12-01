@@ -28,6 +28,18 @@ export interface MobilePairingInfo {
   qrSvg: string;
 }
 
+/** Status snapshot emitted by Jarvy Mobile's SHA-256 APK updater. */
+export interface MobileUpdateStatus {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  releaseUrl: string | null;
+  canDirectInstall: boolean;
+  phase: "idle" | "checking" | "downloading" | "verifying" | "installing" | "error";
+  progressPct: number;
+  error: string | null;
+}
+
 /** Minimal JS bridge exposed by Jarvy Mobile (Android WebView) as `window.jarvyMobile`. */
 export interface JarvyMobile {
   getVersion(): string;
@@ -35,6 +47,11 @@ export interface JarvyMobile {
   setTheme(mode: "light" | "dark", backgroundHex: string): void;
   switchServer(): void;
   openExternal(url: string): void;
+  isPushEnabled?(): boolean;
+  setPushEnabled?(enabled: boolean): void;
+  getUpdateStatus?(): string;
+  checkUpdate?(): void;
+  installUpdate?(): void;
 }
 
 /** What the desktop client (A96) gives the page it shows, as `window.jarvyDesktop`, and nothing more: the page gets no
@@ -42,7 +59,7 @@ export interface JarvyMobile {
 export interface JarvyDesktop {
   /** The client's version. */
   version: string;
-  /** The real remote Jarvy server origin (e.g. `https://123.56.206.172`) when served through the local Desktop UI bridge (A117). */
+  /** The real remote Jarvy server origin (e.g. `https://jarvy.example.com`) when served through the local Desktop UI bridge (A117). */
   serverOrigin?: string;
   /** The window has no system title bar (0.1.2 on): the page draws the strip at the top. */
   frameless?: boolean;

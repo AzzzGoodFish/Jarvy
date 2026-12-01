@@ -8,6 +8,7 @@ import { t } from "../i18n";
 import { Button } from "../components/ui/button";
 import { shellShortLabel } from "./EnvironmentsSidebar";
 import { TerminalCanvas, type TerminalCanvasHandle } from "./TerminalCanvas";
+import { TerminalKeyBar } from "./TerminalKeyBar";
 import {
   loadTerminalThemeChoice, resolveTerminalTheme, saveTerminalThemeChoice, TERMINAL_THEME_OPTIONS,
   type ResolvedTerminalTheme, type TerminalThemeChoice,
@@ -402,6 +403,11 @@ export function EnvironmentTerminals({
           onNotice={message => { if (activeIdRef.current === id) setNotice(message); }}/>;
       })}
     </div>}
+
+    {active && !exitMessage && <TerminalKeyBar
+      onSend={data => canvasesRef.current.get(active.id)?.sendInput(data)}
+      onPaste={() => void canvasesRef.current.get(active.id)?.paste()}
+    />}
 
     {active && exitMessage && <div className="jv-term-exit-bar" role="status">
       <span>{exitMessage}</span>

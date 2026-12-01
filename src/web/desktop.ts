@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Chat, ChatMessage, Member } from "../contract/chat";
-import type { JarvyDesktop, JarvyMobile } from "../contract/desktop";
+import type { JarvyDesktop, JarvyMobile, MobileUpdateStatus } from "../contract/desktop";
 import { t } from "./i18n";
 
 /** The desktop client's calls (A96), when the page runs inside it; undefined in a browser. */
@@ -25,6 +25,34 @@ export function useMobileBack(closers: readonly [unknown, () => void][]): void {
     win.__jarvyBack = invoke;
     return () => { if (win.__jarvyBack === invoke) delete win.__jarvyBack; };
   }, []);
+}
+
+/** Subscribes to notification tap deep links from either Jarvy Desktop or Jarvy Mobile (`window.__jarvyOpenChat`). */
+export function onOpenChatFromShell(handler: (chatId: string) => void): () => void {
+  desktop()?.onOpenChat(handler);
+  const win = window as unknown as { __jarvyOpenChat?: (chatId: string) => void };
+  const invoke = (chatId: string) => { if (chatId) handler(chatId); };
+  win.__jarvyOpenChat = invoke;
+  return () => { if (win.__jarvyOpenChat === invoke) delete win.__jarvyOpenChat; };
+}
+
+function parseMobileUpdate(raw?: string): MobileUpdateStatus | null {
+  if (!raw) return null;
+  try { return JSON.parse(raw) as MobileUpdateStatus; } catch { return null; }
+}
+
+/** Subscribes to Jarvy Mobile's in-app SHA-256 APK updater status. */
+export function useMobileUpdate(): MobileUpdateStatus | null {
+  const [status, setStatus] = useState<MobileUpdateStatus | null>(() => parseMobileUpdate(mobile()?.getUpdateStatus?.()));
+  useEffect(() => {
+    if (!mobile()?.getUpdateStatus) return;
+    const win = window as unknown as { __jarvyMobileUpdate?: (json: string) => void };
+    const onUpdate = (json: string) => { const next = parseMobileUpdate(json); if (next) setStatus(next); };
+    win.__jarvyMobileUpdate = onUpdate;
+    setStatus(parseMobileUpdate(mobile()?.getUpdateStatus?.()));
+    return () => { if (win.__jarvyMobileUpdate === onUpdate) delete win.__jarvyMobileUpdate; };
+  }, []);
+  return status;
 }
 
 /** A new message for you, as a system notification from the desktop client: a DM, or an @ of you, from someone else,

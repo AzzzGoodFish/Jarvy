@@ -5,6 +5,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
 import { TERMINAL_WS_PREFIX, TERMINAL_WS_SUFFIX, type TerminalServerMessage, type TerminalState } from "../../contract/terminal";
+import { mobile } from "../desktop";
 import { t } from "../i18n";
 import { Button } from "../components/ui/button";
 import { TERMINAL_THEMES, type ResolvedTerminalTheme } from "./terminal-themes";
@@ -14,6 +15,7 @@ export interface TerminalCanvasHandle {
   focus(): void;
   copy(): Promise<boolean>;
   paste(): Promise<void>;
+  sendInput(data: string): void;
   reconnect(): void;
   size(): { cols: number; rows: number };
 }
@@ -28,6 +30,8 @@ const wsUrl = (id: string) => {
  * instead of xterm.js's default no-arg `window.open()` (`about:blank`), which Electron blocks. */
 function openTerminalUrl(uri: string): void {
   if (!/^https?:\/\//i.test(uri)) return;
+  const phone = mobile();
+  if (phone?.openExternal) { phone.openExternal(uri); return; }
   window.open(uri, "_blank", "noopener,noreferrer");
 }
 
@@ -111,6 +115,11 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
     focus: () => termRef.current?.focus(),
     copy: copySelected,
     paste: pasteFromClipboard,
+    sendInput: (data: string) => {
+      const ws = wsRef.current;
+      if (ws?.readyState === WebSocket.OPEN && data) ws.send(new TextEncoder().encode(data));
+      termRef.current?.focus();
+    },
     reconnect: () => reconnectRef.current(),
     size: () => ({ cols: termRef.current?.cols ?? 100, rows: termRef.current?.rows ?? 30 }),
   }), []);

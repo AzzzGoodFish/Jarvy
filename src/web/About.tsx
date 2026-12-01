@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { DownloadIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import { license, name, repository, version } from "../../package.json";
 import { compareSemver } from "../contract/update";
-import { desktop } from "./desktop";
+import { desktop, mobile, useMobileUpdate } from "./desktop";
 import { t } from "./i18n";
 import { Button } from "./components/ui/button";
 import { updateStore, useUpdateStore } from "./update/update-store";
@@ -21,12 +21,15 @@ const LINKS = [
 /** Settings → About: server & desktop versions, unified update check, and persistent live update progress (A113). */
 export function About() {
   const client = desktop();
+  const phone = mobile();
+  const mobileUpdate = useMobileUpdate();
   const { server: update, desktop: desktopUpdate, checking, error, job, now } = useUpdateStore();
 
   useEffect(() => {
     updateStore.init();
     void updateStore.refresh();
-  }, []);
+    phone?.checkUpdate?.();
+  }, [phone]);
 
   const desktopCurrent = desktopUpdate?.currentVersion ?? client?.version ?? null;
   const knownLatest = desktopUpdate?.latestVersion
@@ -73,12 +76,25 @@ export function About() {
           <span>{t("about.desktopVersion")}</span>
           <code>v{desktopCurrent}{desktopNeedsUpdate ? ` → v${displayLatest}` : ""}</code>
         </div>}
+        {phone && <div className="jv-list-row jv-static-row jv-env-fact">
+          <span>{t("about.mobileVersion")}</span>
+          <code>v{mobileUpdate?.currentVersion ?? phone.getVersion()}{mobileUpdate?.updateAvailable && mobileUpdate.latestVersion ? ` → v${mobileUpdate.latestVersion}` : ""}</code>
+        </div>}
         <div className="jv-list-row jv-static-row jv-env-details">
           <div className="jv-sec-actions">
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void updateStore.checkNow()}>
-              <RefreshCwIcon className={checking ? "jv-spin" : undefined} aria-hidden="true"/>
-              {t(checking ? "about.checking" : "about.checkUpdate")}
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { void updateStore.checkNow(); phone?.checkUpdate?.(); }}>
+              <RefreshCwIcon className={checking || mobileUpdate?.phase === "checking" ? "jv-spin" : undefined} aria-hidden="true"/>
+              {t(checking || mobileUpdate?.phase === "checking" ? "about.checking" : "about.checkUpdate")}
             </Button>
+            {phone && mobileUpdate?.updateAvailable && mobileUpdate.canDirectInstall && <Button
+              type="button" size="sm"
+              disabled={mobileUpdate.phase === "downloading" || mobileUpdate.phase === "verifying" || mobileUpdate.phase === "installing"}
+              onClick={() => phone.installUpdate?.()}>
+              <DownloadIcon aria-hidden="true"/>
+              {mobileUpdate.phase === "downloading"
+                ? `${t("about.updating")} ${mobileUpdate.progressPct}%`
+                : t(mobileUpdate.phase === "verifying" || mobileUpdate.phase === "installing" ? "about.updating" : "about.updateMobile")}
+            </Button>}
             {canApplyServer && canApplyDesktop && <Button type="button" size="sm" disabled={busy} onClick={() => void updateStore.startUpdate("both", displayLatest)}>
               <DownloadIcon aria-hidden="true"/>
               {t(busy && !checking ? "about.updating" : "about.updateBoth")}
@@ -99,7 +115,7 @@ export function About() {
             </a>}
           </div>
           {serverNeedsUpdate && update?.installMode === "git" && <p className="jv-hint">{t("about.gitCheckoutHint")}</p>}
-          {error && <p className="jv-note-error" role="alert">{error}</p>}
+          {(error || mobileUpdate?.error) && <p className="jv-note-error" role="alert">{error || mobileUpdate?.error}</p>}
         </div>
         {job && <UpdateTimeline job={job} now={now} onRetry={() => void updateStore.startUpdate(job.mode, job.targetVersion)}/>}
       </div>

@@ -293,6 +293,8 @@ export const settings = {
   "security.mobileSection": "Mobile client",
   "security.mobileConnectedTitle": "Connected server",
   "security.mobileSwitchServer": "Switch server",
+  "security.mobilePushTitle": "Background notifications",
+  "security.mobilePushHint": "Keep a lightweight encrypted connection to notify you of messages and Bot approval cards in the background.",
   "security.mobilePairTitle": "Pair Jarvy Mobile (Android)",
   "security.mobilePairHint": "Scan a QR code from Jarvy Mobile to import this server address, pinned root certificate, and API gate key.",
   "security.mobileShowQr": "Show pairing QR",

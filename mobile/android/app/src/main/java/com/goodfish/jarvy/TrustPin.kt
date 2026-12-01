@@ -41,10 +41,18 @@ object TrustPin {
         return builder.build()
     }
 
-    fun parseCertificate(pem: String): X509Certificate {
+    fun parseCertificate(raw: ByteArray): X509Certificate {
         val factory = CertificateFactory.getInstance("X.509")
-        val cert = factory.generateCertificate(ByteArrayInputStream(pem.toByteArray(Charsets.UTF_8)))
+        val cert = factory.generateCertificate(ByteArrayInputStream(raw))
         return cert as X509Certificate
+    }
+
+    fun parseCertificate(pem: String): X509Certificate = parseCertificate(pem.toByteArray(Charsets.UTF_8))
+
+    fun toPem(cert: X509Certificate): String {
+        val b64 = java.util.Base64.getMimeEncoder(64, "\n".toByteArray(Charsets.US_ASCII))
+            .encodeToString(cert.encoded)
+        return "-----BEGIN CERTIFICATE-----\n$b64\n-----END CERTIFICATE-----\n"
     }
 
     fun sha256Hex(cert: X509Certificate): String {
@@ -131,11 +139,13 @@ object TrustPin {
                 val hint = if (res.code == 404) "HTTP 404 (check Gate Key if --api-gate is enabled)" else "HTTP ${res.code}"
                 throw IllegalStateException(hint)
             }
-            val pem = res.body?.string()?.trim().orEmpty()
-            if (!pem.contains("BEGIN CERTIFICATE")) {
-                throw IllegalStateException("Server did not return a valid PEM root certificate")
+            val raw = res.body?.bytes() ?: ByteArray(0)
+            if (raw.isEmpty()) {
+                throw IllegalStateException("Server returned an empty root certificate")
             }
-            return pem
+            // `/api/connection/root.crt` serves raw DER bytes (or PEM); CertificateFactory decodes both.
+            val cert = parseCertificate(raw)
+            return toPem(cert)
         }
     }
 

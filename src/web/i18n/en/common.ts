@@ -45,6 +45,8 @@ export const common = {
   "about.checking": "Checking…",
   "about.serverVersion": "Server",
   "about.desktopVersion": "Desktop client",
+  "about.mobileVersion": "Mobile client",
+  "about.updateMobile": "Update mobile app",
   "about.updateAndRestart": "Update & restart server",
   "about.updateDesktop": "Update & restart desktop",
   "about.updateBoth": "Update server & desktop",

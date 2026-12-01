@@ -16,7 +16,7 @@ import { findMentions } from "../contract/mentions";
 import { DraftStore, draftKey, quoteMessage } from "./composer/drafts";
 import { useBotDirects } from "./bot/BotDirects";
 import { useTabBadge } from "./tabBadge";
-import { desktop, notifyDesktop, useMobileBack } from "./desktop";
+import { notifyDesktop, onOpenChatFromShell, useMobileBack } from "./desktop";
 import { activityLabel, freeBotName, liveMembers } from "./members";
 import { useTranscript } from "./transcript/useTranscript";
 import { readUpTo, useMarkRead } from "./transcript/useMarkRead";
@@ -367,7 +367,7 @@ export function App() {
   }
   // The desktop client (A96): a chosen notification opens its chat.
   const openAnywhereRef = useRef(openAnywhere); openAnywhereRef.current = openAnywhere;
-  useEffect(() => desktop()?.onOpenChat(id => void api.chat(id).then(chat => openAnywhereRef.current(chat)).catch(() => {})), []);
+  useEffect(() => onOpenChatFromShell(id => void api.chat(id).then(chat => openAnywhereRef.current(chat)).catch(() => {})), []);
   /** Adds or removes an emoji mark; the server answers with the message's current marks. */
   async function react(message: ChatMessage, emoji: string, on: boolean) {
     try {
