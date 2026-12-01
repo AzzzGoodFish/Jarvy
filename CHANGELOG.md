@@ -2,6 +2,21 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.23.1 — 2026-12-01
+
+The database stays at v38 when upgrading from 0.23.0. A server restart ends open terminal sessions.
+
+### Performance
+
+- **Terminal traffic reduction (`permessage-deflate`, 16 ms coalescing, and auto-pause).** Enables WebSocket `permessage-deflate` compression across both `/api/terminals/:id/ws` (server ↔ browser/Desktop/Mobile) and `/api/device/ws` (server ↔ `jarvy-node`, Desktop connector, and Go `jarvy-agent`), cutting active TrueColor TUI bandwidth by >85%. Adds 16 ms server-side PTY output coalescing and automatic `{ t: "pause" }` / `{ t: "resume" }` pausing for hidden/background terminal tabs and minimized windows (0 KB/s while hidden; instant compressed snapshot resync on return).
+- **91% smaller `@goodfish/jarvy` npm package (14.0 MB → 1.2 MB).** Moves the 5 cross-compiled Go `jarvy-agent` binaries out of the npm tarball onto GitHub Releases with `.sha256` sidecars; servers now download, SHA-256 verify, and cache `jarvy-agent` binaries on demand under `<dataDir>/agent-cache/`.
+
+### Fixed
+
+- **Self-update resilience under systemd and slow registries.** Self-update now cleans stale `.jarvy-*` staging directories before `npm install -g`, runs in an isolated `systemd-run --scope` with `nice -n 10` and a 300 s timeout when managed by systemd as root so service restarts/fencing cannot kill an in-progress install mid-swap, and surfaces a clear 90 s reconnect timeout diagnostic in **Settings → About** instead of spinning forever.
+- **Clean CLI output.** Silences the benign `ExperimentalWarning: SQLite` and `UNDICI-EHPA` warnings in the bundled `jarvy` CLI launcher while preserving all other Node warnings.
+- **Repository hygiene & CI guardrails.** Adds `scripts/check-hygiene.mjs` (enforced by `npm run check:architecture` and a new repo-wide CI workflow) to catch accidental public IP literals, personal local home paths, or PEM private keys across all tracked and untracked files.
+
 ## 0.23.0 — 2026-12-01
 
 The database stays at v38 when upgrading from 0.22.x. A server restart ends open terminal sessions.
