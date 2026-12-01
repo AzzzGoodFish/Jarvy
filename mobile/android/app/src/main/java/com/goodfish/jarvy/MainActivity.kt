@@ -1,9 +1,11 @@
 package com.goodfish.jarvy
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -24,13 +26,24 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.json.JSONObject
 
-/** Main mobile host: runs the bundled `dist/web/` inside Android WebView through the hardened localhost BridgeServer. */
+/** Main mobile host: runs bundled `dist/web/` inside Android WebView through the hardened localhost BridgeServer,
+ * coordinates background SSE notifications, and provides in-app SHA-256 APK updates. */
 class MainActivity : AppCompatActivity() {
     private lateinit var config: MobileConfig
     private var bridge: BridgeServer? = null
     private var webView: WebView? = null
+    private var updater: MobileUpdater? = null
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingOpenChatId: String? = null
+    private var pageReady = false
+
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) NotificationService.sync(this)
+    }
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -55,12 +68,13 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         config = MobileConfig(this)
+        NotificationHelper.ensureChannels(this)
 
-        // Handle deep-link `jarvy://pair?...` directly.
         if (intent?.data?.scheme.equals("jarvy", ignoreCase = true)) {
             openSetup(intent.data.toString())
             return
         }
+        pendingOpenChatId = intent?.getStringExtra(NotificationHelper.EXTRA_OPEN_CHAT_ID)
 
         val profile = config.load()
         if (profile == null) {
@@ -68,7 +82,20 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val srv = BridgeServer(assets, profile)
+        updater = MobileUpdater(this) { snap ->
+            val json = JSONObject.quote(snap.toJsonString())
+            runOnUiThread {
+                webView?.evaluateJavascript("window.__jarvyMobileUpdate && window.__jarvyMobileUpdate($json);", null)
+            }
+        }
+
+        val srv = BridgeServer(assets, profile) { sessionCookie ->
+            val prev = config.loadSessionCookie()
+            if (prev != sessionCookie) {
+                config.saveSessionCookie(sessionCookie)
+                runOnUiThread { syncNotifications() }
+            }
+        }
         srv.start()
         bridge = srv
 
@@ -89,7 +116,6 @@ class MainActivity : AppCompatActivity() {
         )
         setContentView(container)
 
-        // Edge-to-edge inset handling + soft-keyboard state synced to CSS (`data-keyboard`).
         ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
             val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
@@ -102,7 +128,6 @@ class MainActivity : AppCompatActivity() {
             WindowInsetsCompat.CONSUMED
         }
 
-        // Intercept Android system Back gesture: let the Web UI close drawers/threads/dialogs first.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val current = webView
@@ -118,33 +143,67 @@ class MainActivity : AppCompatActivity() {
         })
 
         wv.loadUrl(srv.mintBootUrl("/"))
+        syncNotifications()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.data?.scheme.equals("jarvy", ignoreCase = true)) {
             openSetup(intent.data.toString())
+            return
+        }
+        val chatId = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_CHAT_ID)
+        if (!chatId.isNullOrBlank()) {
+            pendingOpenChatId = chatId
+            deliverPendingChat()
         }
     }
 
     override fun onPause() {
+        isForeground = false
         super.onPause()
         webView?.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        isForeground = true
         webView?.onResume()
+        syncNotifications()
+        deliverPendingChat()
     }
 
     override fun onDestroy() {
+        isForeground = false
         super.onDestroy()
         fileUploadCallback?.onReceiveValue(null)
         fileUploadCallback = null
+        updater?.close()
+        updater = null
         webView?.destroy()
         webView = null
         bridge?.close()
         bridge = null
+    }
+
+    private fun syncNotifications() {
+        if (!config.isPushEnabled() || config.loadSessionCookie() == null) {
+            NotificationService.stop(this)
+            return
+        }
+        if (NotificationHelper.hasPermission(this)) {
+            NotificationService.sync(this)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun deliverPendingChat() {
+        val chatId = pendingOpenChatId ?: return
+        if (!pageReady) return
+        pendingOpenChatId = null
+        val quoted = JSONObject.quote(chatId)
+        webView?.evaluateJavascript("window.__jarvyOpenChat && window.__jarvyOpenChat($quoted);", null)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -171,6 +230,13 @@ class MainActivity : AppCompatActivity() {
         wv.addJavascriptInterface(JarvyMobileJs(srv.profile.server), "jarvyMobile")
 
         wv.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (url?.startsWith(srv.origin) == true) {
+                    pageReady = true
+                    deliverPendingChat()
+                }
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url ?: return false
                 val target = url.toString()
@@ -229,6 +295,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openSetup(pairingUri: String?) {
+        NotificationService.stop(this)
         val intent = Intent(this, SetupActivity::class.java).apply {
             if (!pairingUri.isNullOrBlank()) putExtra(SetupActivity.EXTRA_PAIRING_URI, pairingUri)
         }
@@ -239,15 +306,13 @@ class MainActivity : AppCompatActivity() {
     private fun openExternalUrl(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: Exception) {
-            // No handler installed
-        }
+        } catch (_: Exception) {}
     }
 
     /** Minimal JS bridge exposed as `window.jarvyMobile` (never exposes gate keys or credentials). */
     inner class JarvyMobileJs(private val remoteOrigin: String) {
         @JavascriptInterface
-        fun getVersion(): String = BuildConfig.VERSION_NAME
+        fun getVersion(): String = MobileUpdater.cleanVersion(BuildConfig.VERSION_NAME)
 
         @JavascriptInterface
         fun getServerOrigin(): String = remoteOrigin
@@ -279,5 +344,33 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread { openExternalUrl(url) }
             }
         }
+
+        @JavascriptInterface
+        fun isPushEnabled(): Boolean = config.isPushEnabled()
+
+        @JavascriptInterface
+        fun setPushEnabled(enabled: Boolean) {
+            config.setPushEnabled(enabled)
+            runOnUiThread { syncNotifications() }
+        }
+
+        @JavascriptInterface
+        fun getUpdateStatus(): String = updater?.current()?.toJsonString()
+            ?: MobileUpdateSnapshot(currentVersion = getVersion()).toJsonString()
+
+        @JavascriptInterface
+        fun checkUpdate() {
+            updater?.checkNow()
+        }
+
+        @JavascriptInterface
+        fun installUpdate() {
+            updater?.installNow()
+        }
+    }
+
+    companion object {
+        @Volatile
+        var isForeground: Boolean = false
     }
 }

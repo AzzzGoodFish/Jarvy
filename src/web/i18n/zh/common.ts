@@ -48,6 +48,8 @@ export const common: Part<typeof en> = {
   "about.checking": "正在检查…",
   "about.serverVersion": "服务端",
   "about.desktopVersion": "桌面客户端",
+  "about.mobileVersion": "移动客户端",
+  "about.updateMobile": "更新手机客户端",
   "about.updateAndRestart": "更新并重启服务端",
   "about.updateDesktop": "更新并重启桌面端",
   "about.updateBoth": "一键升级服务端与桌面端",

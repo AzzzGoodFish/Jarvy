@@ -48,6 +48,8 @@ export const terminals = {
   "terminal.devicePausedBody": "Resume this computer in its Jarvy client tray to open a terminal.",
   "terminal.copied": "Copied to clipboard",
   "terminal.pasteHint": "Use Ctrl+V to paste",
+  "terminal.mobileKeyBar": "Terminal shortcut keys",
+  "terminal.pasteAction": "Paste",
   "terminal.openLinkConfirm": "Open link in browser?\n\n{url}",
   "error.deviceOffline": "This computer is offline or paused in its Jarvy client.",
   "error.terminalLimit": "Too many terminals are open. Close an existing terminal first.",

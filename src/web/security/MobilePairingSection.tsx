@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
-import { QrCodeIcon, SmartphoneIcon } from "lucide-react";
+import { BellIcon, BellOffIcon, QrCodeIcon, SmartphoneIcon } from "lucide-react";
 import type { MobilePairingInfo } from "../../contract/desktop";
 import { desktop, mobile, serverOrigin } from "../desktop";
 import { t } from "../i18n";
 import { Button } from "../components/ui/button";
 
-/** Settings → Security card for one-scan Jarvy Mobile pairing (Desktop) or switching servers (Mobile). */
+/** Settings → Security card for one-scan Jarvy Mobile pairing (Desktop) or server & push controls (Mobile). */
 export function MobilePairingSection() {
   const [pairing, setPairing] = useState<MobilePairingInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const desktopClient = desktop();
   const mobileClient = mobile();
+  const [pushOn, setPushOn] = useState(() => mobileClient?.isPushEnabled?.() ?? true);
 
   useEffect(() => () => { setPairing(null); }, []);
 
@@ -26,10 +27,17 @@ export function MobilePairingSection() {
     }
   };
 
+  const togglePush = () => {
+    if (!mobileClient?.setPushEnabled) return;
+    const next = !pushOn;
+    mobileClient.setPushEnabled(next);
+    setPushOn(next);
+  };
+
   return <section className="jv-section" aria-labelledby="security-mobile">
     <h3 id="security-mobile" className="jv-section-title">{t("security.mobileSection")}</h3>
     <div className="jv-list jv-env-sandbox">
-      {mobileClient ? (
+      {mobileClient ? <>
         <div className="jv-list-row jv-static-row">
           <span className="jv-row-text">
             <strong>{t("security.mobileConnectedTitle")}</strong>
@@ -39,7 +47,17 @@ export function MobilePairingSection() {
             <SmartphoneIcon aria-hidden="true"/>{t("security.mobileSwitchServer")}
           </Button>
         </div>
-      ) : <>
+        {mobileClient.setPushEnabled && <div className="jv-list-row jv-static-row">
+          <span className="jv-row-text">
+            <strong>{t("security.mobilePushTitle")}</strong>
+            <span>{t("security.mobilePushHint")}</span>
+          </span>
+          <Button type="button" variant={pushOn ? "outline" : "ghost"} size="sm" onClick={togglePush}>
+            {pushOn ? <BellIcon aria-hidden="true"/> : <BellOffIcon aria-hidden="true"/>}
+            {t(pushOn ? "security.enabled" : "security.disabled")}
+          </Button>
+        </div>}
+      </> : <>
         <div className="jv-list-row jv-static-row">
           <span className="jv-row-text">
             <strong>{t("security.mobilePairTitle")}</strong>

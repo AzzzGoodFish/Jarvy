@@ -51,7 +51,7 @@ function stripSecureAttribute(cookieLine: string): string {
 export interface DesktopBridgeOptions {
   /** Bundled static web root (`dist/web`); if absent, non-`/api/*` requests fall back to upstream. */
   webDir: string;
-  /** Remote Jarvy server origin (e.g. `https://123.56.206.172`). */
+  /** Remote Jarvy server origin (e.g. `https://jarvy.example.com`). */
   server: string;
   /** Pinned self-signed root CA PEM, or `null` to verify using system CAs. */
   ca: string | null;

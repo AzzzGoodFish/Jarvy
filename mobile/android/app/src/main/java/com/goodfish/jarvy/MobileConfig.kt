@@ -59,12 +59,37 @@ class MobileConfig(context: Context) {
         prefs.edit().clear().apply()
     }
 
+    fun loadSessionCookie(): String? = prefs.getString(KEY_SESSION_COOKIE, null)?.takeIf { it.isNotBlank() }
+
+    fun saveSessionCookie(cookie: String?) {
+        prefs.edit().apply {
+            if (cookie.isNullOrBlank()) remove(KEY_SESSION_COOKIE) else putString(KEY_SESSION_COOKIE, cookie)
+        }.apply()
+    }
+
+    fun isPushEnabled(): Boolean = prefs.getBoolean(KEY_PUSH_ENABLED, true)
+
+    fun setPushEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PUSH_ENABLED, enabled).apply()
+    }
+
+    fun loadLastEventId(): String? = prefs.getString(KEY_LAST_EVENT_ID, null)?.takeIf { it.isNotBlank() }
+
+    fun saveLastEventId(id: String?) {
+        prefs.edit().apply {
+            if (id.isNullOrBlank()) remove(KEY_LAST_EVENT_ID) else putString(KEY_LAST_EVENT_ID, id)
+        }.apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "jarvy_mobile_config"
         private const val KEY_SERVER = "server"
         private const val KEY_CA_PEM = "ca_pem"
         private const val KEY_CA_FINGERPRINT = "ca_fingerprint"
         private const val KEY_GATE_KEY = "gate_key"
+        private const val KEY_SESSION_COOKIE = "session_cookie"
+        private const val KEY_PUSH_ENABLED = "push_enabled"
+        private const val KEY_LAST_EVENT_ID = "last_event_id"
 
         /** Normalizes a user-typed host/URL into a clean `scheme://host[:port]` origin, or null if invalid. */
         fun normalizeOrigin(raw: String): String? {

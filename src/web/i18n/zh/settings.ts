@@ -296,6 +296,8 @@ export const settings: Part<typeof en> = {
   "security.mobileSection": "移动客户端",
   "security.mobileConnectedTitle": "当前连接服务器",
   "security.mobileSwitchServer": "切换服务器",
+  "security.mobilePushTitle": "后台消息与审批推送",
+  "security.mobilePushHint": "在后台维持轻量加密长连，及时提醒新消息与 Bot 待确认操作卡片（无需 Google 推送）。",
   "security.mobilePairTitle": "配对 Jarvy 移动客户端（Android）",
   "security.mobilePairHint": "用手机端扫描二维码，一键导入服务器地址、自签根证书指纹与隐身门控密钥（不含登录密码）。",
   "security.mobileShowQr": "生成配对二维码",

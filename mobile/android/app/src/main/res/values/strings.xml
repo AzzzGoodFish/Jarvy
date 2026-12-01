@@ -23,4 +23,12 @@
     <string name="bridge_error_title">Connection interrupted</string>
     <string name="bridge_retry">Retry</string>
     <string name="bridge_switch_server">Switch Server</string>
+    <string name="notif_channel_service">Background connection</string>
+    <string name="notif_channel_messages">Messages</string>
+    <string name="notif_channel_approvals">Approvals &amp; Questions</string>
+    <string name="notif_service_title">Jarvy connected</string>
+    <string name="notif_service_body">Listening for messages and Bot approval requests</string>
+    <string name="notif_approval_title">Approval required</string>
+    <string name="notif_approval_body">A Bot is waiting for your confirmation</string>
+    <string name="notif_attachment">Sent an attachment</string>
 </resources>

@@ -163,7 +163,7 @@ test("F5, F6, F8, F11, F12: credential rotation, WS revocation pub-sub, legacy h
   store.db.prepare("UPDATE account SET password_salt=?, password_hash=? WHERE id=1").run(legacySalt, legacyHash);
 
   const s1 = await account.login("owner_sec", "StrongPass!2026#A", {
-    ip: "198.51.100.10", userAgent: "Mozilla/5.0 (Windows NT 10.0) Electron/34.0 Jarvy-Desktop", host: "123.56.206.172",
+    ip: "198.51.100.10", userAgent: "Mozilla/5.0 (Windows NT 10.0) Electron/34.0 Jarvy-Desktop", host: "203.0.113.10",
   });
   assert.equal(s1.type, "success");
   const upgraded = store.db.prepare("SELECT password_hash FROM account WHERE id=1").get().password_hash;

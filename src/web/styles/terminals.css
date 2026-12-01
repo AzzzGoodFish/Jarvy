@@ -209,6 +209,24 @@
 .jv-term-empty-actions { display: flex; align-items: center; justify-content: center; gap: var(--ui-space-8); flex-wrap: wrap; }
 .jv-term-empty button svg { width: 15px; height: 15px; }
 
+.jv-term-keybar {
+  display: none; align-items: center; gap: var(--ui-space-4); overflow-x: auto; flex-shrink: 0;
+  padding: var(--ui-space-6) var(--ui-space-8); background: var(--ui-bg-subtle); border-top: 1px solid var(--ui-border-weak);
+  scrollbar-width: none;
+}
+.jv-term-keybar::-webkit-scrollbar { display: none; }
+.jv-term-key {
+  flex: none; min-width: 34px; height: 30px; padding: 0 var(--ui-space-8);
+  border: 1px solid var(--ui-border-default); border-radius: var(--ui-radius-sm);
+  background: var(--ui-bg-elevated); color: var(--ui-text-primary);
+  font-family: var(--ui-font-mono); font-size: var(--ui-text-xs); line-height: 1; font-weight: 500;
+}
+.jv-term-key:active { background: var(--ui-fill-ghost-hover); }
+
+@media (pointer: coarse), (max-width: 720px) {
+  .jv-term-keybar { display: flex; }
+}
+
 @media (max-width: 620px) {
   .jv-term-bar { padding: 0 var(--ui-inset-list); }
   .jv-term-theme-btn > span { display: none; }

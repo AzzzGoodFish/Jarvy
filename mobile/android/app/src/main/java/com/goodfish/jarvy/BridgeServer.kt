@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference
 class BridgeServer(
     private val assets: AssetManager,
     val profile: ServerProfile,
+    private val onSessionCookie: ((String?) -> Unit)? = null,
 ) {
     private val random = SecureRandom()
     private val secret: String = randomToken()
@@ -261,7 +262,10 @@ class BridgeServer(
         }
 
         val upstreamCookie = stripCookie(rawCookies, BRIDGE_COOKIE)
-        if (upstreamCookie.isNotEmpty()) reqBuilder.header("Cookie", upstreamCookie)
+        if (upstreamCookie.isNotEmpty()) {
+            reqBuilder.header("Cookie", upstreamCookie)
+            extractSessionCookiePair(upstreamCookie)?.let { onSessionCookie?.invoke(it) }
+        }
         if (!profile.gateKey.isNullOrBlank()) reqBuilder.header(TrustPin.API_GATE_HEADER, profile.gateKey)
 
         val isSse = rawTarget.startsWith("/api/events") ||
@@ -284,7 +288,11 @@ class BridgeServer(
                         if (lower in SKIP_RESPONSE_HEADERS) continue
                         if (lower == "content-length" && streamChunked) continue
                         val value = if (lower == "set-cookie") {
-                            stripSecureAttribute(res.headers.value(i))
+                            val rawSetCookie = res.headers.value(i)
+                            inspectSessionSetCookie(rawSetCookie)?.let { updated ->
+                                onSessionCookie?.invoke(updated.ifEmpty { null })
+                            }
+                            stripSecureAttribute(rawSetCookie)
                         } else {
                             res.headers.value(i)
                         }
@@ -463,6 +471,31 @@ class BridgeServer(
 
         private fun stripSecureAttribute(cookieLine: String): String =
             cookieLine.replace(Regex(";\\s*secure\\b", RegexOption.IGNORE_CASE), "")
+
+        private fun extractSessionCookiePair(cookieHeader: String): String? {
+            for (part in cookieHeader.split(';')) {
+                val trimmed = part.trim()
+                val eq = trimmed.indexOf('=')
+                if (eq > 0) {
+                    val name = trimmed.substring(0, eq).trim()
+                    val value = trimmed.substring(eq + 1).trim()
+                    if (name.startsWith("jarvy_session_") && value.isNotEmpty()) return "$name=$value"
+                }
+            }
+            return null
+        }
+
+        /** Returns non-empty `name=value` when a Jarvy session cookie is set, `""` when cleared, or null for other cookies. */
+        private fun inspectSessionSetCookie(setCookieHeader: String): String? {
+            val first = setCookieHeader.substringBefore(';').trim()
+            val eq = first.indexOf('=')
+            if (eq <= 0) return null
+            val name = first.substring(0, eq).trim()
+            if (!name.startsWith("jarvy_session_")) return null
+            val value = first.substring(eq + 1).trim()
+            val expired = value.isEmpty() || Regex("max-age\\s*=\\s*0\\b", RegexOption.IGNORE_CASE).containsMatchIn(setCookieHeader)
+            return if (expired) "" else "$name=$value"
+        }
 
         private fun normalizeAssetPath(path: String): String {
             val segments = path.split('/').filter { it.isNotEmpty() && it != "." }
