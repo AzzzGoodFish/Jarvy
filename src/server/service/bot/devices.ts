@@ -13,7 +13,8 @@ import type { EnvironmentFs } from "../../shared/env-files.js";
 import type { PtyHandle, PtyOpenOptions, PtyShell } from "../../shared/terminal.js";
 import type { Device, DeviceShell } from "../../../contract/environment.js";
 import { fromWindows, toWindows, windowsLike } from "./device-paths.js";
-import { DevicePairingStore, resolveAgentBinary, resolveNodeBundle } from "./device-pairing.js";
+import { dirname } from "node:path";
+import { DevicePairingStore, ensureAgentBinary, resolveNodeBundle } from "./device-pairing.js";
 
 const SHELLS: DeviceShell[] = ["bash", "powershell"];
 
@@ -70,10 +71,10 @@ export class Devices {
     const chosen = text(input.name, 40) || issued.name || "电脑";
     return this.register({ name: chosen });
   }
-  /** Resolves the pre-compiled native `jarvy-agent` binary for a given platform/arch (A111). */
-  agentBinary(platform: string, arch: string) {
-    const bin = resolveAgentBinary(platform, arch);
-    if (!bin) throw new ChatError(404, `No native jarvy-agent binary built for ${platform}/${arch}`);
+  /** Resolves the native `jarvy-agent` binary for a given platform/arch (local build, cache, or verified Release fetch). */
+  async agentBinary(platform: string, arch: string) {
+    const bin = await ensureAgentBinary(dirname(this.store.path), platform, arch);
+    if (!bin) throw new ChatError(404, `No native jarvy-agent binary available for ${platform}/${arch}`);
     return bin;
   }
   update(id: string, input: { name?: unknown; description?: unknown; directory?: unknown; shell?: unknown }): Device {

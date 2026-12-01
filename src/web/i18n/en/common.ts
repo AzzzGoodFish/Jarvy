@@ -47,6 +47,7 @@ export const common = {
   "about.desktopVersion": "Desktop client",
   "about.mobileVersion": "Mobile client",
   "about.updateMobile": "Update mobile app",
+  "about.reconnectTimeout": "Server did not come back within 90 seconds. Check `systemctl status jarvy` or server logs, then retry.",
   "about.updateAndRestart": "Update & restart server",
   "about.updateDesktop": "Update & restart desktop",
   "about.updateBoth": "Update server & desktop",

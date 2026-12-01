@@ -50,6 +50,7 @@ export const common: Part<typeof en> = {
   "about.desktopVersion": "桌面客户端",
   "about.mobileVersion": "移动客户端",
   "about.updateMobile": "更新手机客户端",
+  "about.reconnectTimeout": "服务端超过 90 秒未恢复连接，请检查 `systemctl status jarvy` 或服务端日志后重试。",
   "about.updateAndRestart": "更新并重启服务端",
   "about.updateDesktop": "更新并重启桌面端",
   "about.updateBoth": "一键升级服务端与桌面端",

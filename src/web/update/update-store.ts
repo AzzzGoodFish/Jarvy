@@ -4,6 +4,9 @@ import { compareSemver, type UpdateStatus } from "../../contract/update";
 import { api } from "../api";
 import { desktop } from "../desktop";
 import { errorText } from "../errors";
+import { t } from "../i18n";
+
+const RECONNECT_TIMEOUT_MS = 90_000;
 
 export type UpdateMode = "server" | "desktop" | "both";
 export type UpdateJobStage =
@@ -86,6 +89,7 @@ class UpdateStore {
   private tickTimer: number | null = null;
   private reloadTimer: number | null = null;
   private unsubscribeDesktop: (() => void) | null = null;
+  private reconnectingSince: number | null = null;
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -292,6 +296,7 @@ class UpdateStore {
     if (this.reloadTimer !== null) { window.clearTimeout(this.reloadTimer); this.reloadTimer = null; }
     const beforeServer = this.snap.server?.currentVersion ?? null;
     const startedAt = Date.now();
+    this.reconnectingSince = null;
     saveIntent({ mode, targetVersion, beforeServerVersion: beforeServer, startedAt });
     this.emit({
       error: null,
@@ -391,19 +396,31 @@ class UpdateStore {
       }
 
       if (phase === "restarting") {
+        if (this.reconnectingSince === null) this.reconnectingSince = Date.now();
         this.updateJob({ stage: "server_restarting", detail: null });
       } else if (srv.updating || phase === "installing") {
+        this.reconnectingSince = null;
         this.updateJob({ stage: "server_installing", detail: srv.progress?.detail ?? prev.detail });
       } else if (prev.stage === "server_restarting" || prev.stage === "server_reconnecting") {
         // Server came back up without incrementing version (e.g. interrupted).
+        this.reconnectingSince = null;
         clearIntent();
         this.updateJob({ stage: "error", error: srv.lastError ?? "Server restarted without applying the update" });
       }
     } catch {
       // Expected 503 / connection refused while the server restarts gracefully.
       const prev = this.snap.job;
-      if (prev && (prev.stage === "server_installing" || prev.stage === "server_restarting")) {
-        this.updateJob({ stage: "server_reconnecting", detail: null });
+      if (prev && (prev.stage === "server_installing" || prev.stage === "server_restarting" || prev.stage === "server_reconnecting")) {
+        if (this.reconnectingSince === null) this.reconnectingSince = Date.now();
+        if (Date.now() - this.reconnectingSince >= RECONNECT_TIMEOUT_MS) {
+          this.reconnectingSince = null;
+          clearIntent();
+          this.updateJob({ stage: "error", error: t("about.reconnectTimeout") });
+          return;
+        }
+        if (prev.stage !== "server_reconnecting") {
+          this.updateJob({ stage: "server_reconnecting", detail: null });
+        }
       }
     }
   }

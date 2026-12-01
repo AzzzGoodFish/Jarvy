@@ -30,7 +30,6 @@
   "files": [
     "dist/server",
     "dist/web",
-    "dist/agent",
     "licenses",
     "skills",
     "THIRD_PARTY_NOTICE.md",
