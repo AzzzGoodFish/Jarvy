@@ -1,0 +1,91 @@
+# The Android mobile client: bundles the web SPA into the Kotlin shell so Jarvy servers can run with `--no-web`
+# and `--api-gate`, builds Android APK + SHA-256 checksum, and attaches release artifacts to GitHub Releases.
+name: Mobile client
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["mobile/**", "src/web/**", "src/contract/**", "scripts/sync-mobile-web.mjs", ".github/workflows/mobile.yml"]
+  pull_request:
+    paths: ["mobile/**", "src/web/**", "src/contract/**", "scripts/sync-mobile-web.mjs", ".github/workflows/mobile.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Build bundled Web UI
+        run: |
+          npm install --no-audit --no-fund
+          npx vite build
+          node scripts/sync-mobile-web.mjs
+
+      - name: Decode optional release keystore
+        if: env.JARVY_ANDROID_KEYSTORE_BASE64 != ''
+        env:
+          JARVY_ANDROID_KEYSTORE_BASE64: ${{ secrets.JARVY_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$JARVY_ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/jarvy-release.jks"
+          echo "JARVY_ANDROID_KEYSTORE=$RUNNER_TEMP/jarvy-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build Android APK
+        working-directory: mobile/android
+        env:
+          JARVY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.JARVY_ANDROID_KEYSTORE_PASSWORD }}
+          JARVY_ANDROID_KEY_ALIAS: ${{ secrets.JARVY_ANDROID_KEY_ALIAS }}
+          JARVY_ANDROID_KEY_PASSWORD: ${{ secrets.JARVY_ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Package APK and SHA-256 checksum
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const path = require("node:path");
+            const ver = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const outDir = "mobile/android/release";
+            fs.mkdirSync(outDir, { recursive: true });
+            const src = "mobile/android/app/build/outputs/apk/release/app-release.apk";
+            const name = `Jarvy-${ver}-android.apk`;
+            const dest = path.join(outDir, name);
+            fs.copyFileSync(src, dest);
+            const hash = crypto.createHash("sha256").update(fs.readFileSync(dest)).digest("hex");
+            fs.writeFileSync(`${dest}.sha256`, `${hash}  ${name}\n`);
+            console.log(`Built ${name} (${(fs.statSync(dest).size / 1048576).toFixed(2)} MiB) sha256=${hash}`);
+          '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvy-android-apk
+          path: |
+            mobile/android/release/*.apk
+            mobile/android/release/*.apk.sha256
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: mobile/android/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 120); do gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 && break; sleep 30; done
+          gh release upload "$GITHUB_REF_NAME" *.apk *.apk.sha256 --clobber

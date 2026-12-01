@@ -8,3 +8,9 @@ dist/
 *.db-wal
 *.db-shm
 .DS_Store
+mobile/android/local.properties
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/release/
+mobile/android/app/src/main/assets/web/

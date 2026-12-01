@@ -16,7 +16,7 @@ import { findMentions } from "../contract/mentions";
 import { DraftStore, draftKey, quoteMessage } from "./composer/drafts";
 import { useBotDirects } from "./bot/BotDirects";
 import { useTabBadge } from "./tabBadge";
-import { desktop, notifyDesktop } from "./desktop";
+import { desktop, notifyDesktop, useMobileBack } from "./desktop";
 import { activityLabel, freeBotName, liveMembers } from "./members";
 import { useTranscript } from "./transcript/useTranscript";
 import { readUpTo, useMarkRead } from "./transcript/useMarkRead";
@@ -225,6 +225,7 @@ export function App() {
   // What calls for you, as the sidebar's red counts add up: channels' and DMs' (A41), and the @s in followed threads (A69).
   const alerts = (skip?: string) => chats.reduce((sum, chat) => sum + (chat.type === "thread" || chat.id === skip ? 0 : chat.alerts), 0) + (followed?.mentions ?? 0);
   useTabBadge(phase === "ready" ? alerts() : 0);
+  useMobileBack([[preview, () => setPreview(null)], [confirm, () => setConfirm(null)], [settingsTab, () => setSettingsTab(null)], [infoBotId, () => setInfoBotId(null)], [botCard, () => setBotCard(null)], [accountMenu, () => setAccountMenu(false)], [createMenu, () => setCreateMenu(false)], [pane, () => setPane(null)], [mobileNav, () => setMobileNav(false)]]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(""), 4800);

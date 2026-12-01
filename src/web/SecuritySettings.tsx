@@ -7,6 +7,7 @@ import { t } from "./i18n";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { CredentialsSection } from "./security/CredentialsSection";
+import { MobilePairingSection } from "./security/MobilePairingSection";
 import { SessionsSection } from "./security/SessionsSection";
 import "./styles/environment.css";
 import "./styles/security.css";
@@ -90,6 +91,8 @@ export function SecuritySettings() {
       totpEnabled={status.totpEnabled}
       onUpdated={async msg => { setNotice(msg); await load(); }}
     />}
+
+    <MobilePairingSection/>
 
     <section className="jv-section" aria-labelledby="security-2fa">
       <h3 id="security-2fa" className="jv-section-title">{t("security.totpSection")}</h3>

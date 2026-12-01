@@ -98,6 +98,10 @@
   .ui-app[data-view] .jv-home { flex: 1; padding: clamp(var(--ui-space-16), calc(42dvh - 200px), 200px) var(--ui-space-16) calc(70px + env(safe-area-inset-bottom)); }
   .ui-app[data-nav] .ui-sidebar { padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
   .jarvy-account-menu { left: auto; right: 10px; bottom: calc(64px + env(safe-area-inset-bottom)); }
+  /* Hide bottom rail while soft keyboard is open on mobile so the composer stays flush above the keyboard. */
+  html[data-keyboard] .jv-rail { display: none; }
+  html[data-keyboard] .ui-app[data-view] .jv-home { padding-bottom: var(--ui-space-16); }
+  html[data-keyboard] .ui-app[data-nav] .ui-sidebar { padding-bottom: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .jv-call, .jv-dock-log, .jv-dock-log .ui-message-row { animation: none !important; }

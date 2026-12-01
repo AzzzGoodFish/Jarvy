@@ -20,6 +20,23 @@ export interface DesktopUpdateStatus {
   progress?: DesktopUpdateProgress;
 }
 
+/** On-demand mobile pairing QR payload returned by Desktop when the owner clicks "Connect Mobile". */
+export interface MobilePairingInfo {
+  server: string;
+  fingerprint: string | null;
+  hasGateKey: boolean;
+  qrSvg: string;
+}
+
+/** Minimal JS bridge exposed by Jarvy Mobile (Android WebView) as `window.jarvyMobile`. */
+export interface JarvyMobile {
+  getVersion(): string;
+  getServerOrigin(): string;
+  setTheme(mode: "light" | "dark", backgroundHex: string): void;
+  switchServer(): void;
+  openExternal(url: string): void;
+}
+
 /** What the desktop client (A96) gives the page it shows, as `window.jarvyDesktop`, and nothing more: the page gets no
  * Node and no access to the computer, only these calls, and only when it is the Jarvy the client trusts. */
 export interface JarvyDesktop {
@@ -46,4 +63,6 @@ export interface JarvyDesktop {
   installUpdate?(): Promise<{ started: boolean; error?: string }>;
   /** Subscribes to live desktop update download/install progress events; returns an unsubscribe callback. */
   onUpdateProgress?(listener: (status: DesktopUpdateStatus) => void): () => void;
+  /** Generates a one-scan QR SVG in the main process for pairing Jarvy Mobile (never exposes raw gate key to page JS). */
+  mobilePairing?(): Promise<MobilePairingInfo | null>;
 }
