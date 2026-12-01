@@ -34,7 +34,9 @@ export interface TerminalSession {
 
 /** Browser → Server JSON control messages. */
 export type TerminalClientMessage =
-  | { t: "resize"; cols: number; rows: number };
+  | { t: "resize"; cols: number; rows: number }
+  | { t: "pause" }
+  | { t: "resume" };
 
 /** Server → Browser JSON control messages. */
 export type TerminalServerMessage =
