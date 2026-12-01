@@ -17,7 +17,9 @@ test("runBounded resolves ok, timeout, and error without throwing", async () => 
   const ok = await runBounded("fast", 500, async () => "done", m => logs.push(m));
   assert.equal(ok.status, "ok");
 
-  const hung = await runBounded("stalled", 40, () => new Promise(() => {}), m => logs.push(m));
+  let slowTimer;
+  const hung = await runBounded("stalled", 40, () => new Promise(r => { slowTimer = setTimeout(r, 5000); }), m => logs.push(m));
+  clearTimeout(slowTimer);
   assert.equal(hung.status, "timeout");
   assert.match(logs.join("\n"), /step=stalled timeout/);
 
