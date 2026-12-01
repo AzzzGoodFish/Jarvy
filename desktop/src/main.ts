@@ -1,7 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session, shell } from "electron";
+import { X509Certificate } from "node:crypto";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { call, Connector, fetchRoot, type Status } from "../../src/connect/connector.js";
+import { renderQrSvg } from "../../src/contract/qr.js";
 import { badge } from "./badge.js";
 import { BRIDGE_HEADER, DesktopBridge } from "./bridge.js";
 import { load, save, seal, unseal, type Config } from "./config.js";
@@ -79,6 +81,20 @@ function ipc(): void {
   ipcMain.handle("jarvy:update-install", async event => {
     if (!fromPage(event) || !updater) return { started: false, error: "Updater unavailable" };
     return updater.installFromPage();
+  });
+  ipcMain.handle("jarvy:mobile-pairing", event => {
+    if (!fromPage(event) || !config) return null;
+    const server = new URL(config.server).origin;
+    let fingerprint: string | null = null;
+    if (config.ca) {
+      try { fingerprint = new X509Certificate(config.ca).fingerprint256.replace(/:/g, "").toLowerCase(); } catch { fingerprint = null; }
+    }
+    const gateKey = currentGateKey();
+    const params = new URLSearchParams({ s: server });
+    if (fingerprint) params.set("f", fingerprint);
+    if (gateKey) params.set("g", gateKey);
+    const qrSvg = renderQrSvg(`jarvy://pair?${params.toString()}`);
+    return { server, fingerprint, hasGateKey: !!gateKey, qrSvg };
   });
   ipcMain.on("jarvy:notify", (event, notice: { title: string; body: string; chatId: string }) => {
     if (!fromPage(event) || !Notification.isSupported()) return;

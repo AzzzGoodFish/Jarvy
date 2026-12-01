@@ -1,12 +1,31 @@
+import { useEffect, useRef } from "react";
 import type { Chat, ChatMessage, Member } from "../contract/chat";
-import type { JarvyDesktop } from "../contract/desktop";
+import type { JarvyDesktop, JarvyMobile } from "../contract/desktop";
 import { t } from "./i18n";
 
 /** The desktop client's calls (A96), when the page runs inside it; undefined in a browser. */
 export const desktop = (): JarvyDesktop | undefined => (window as unknown as { jarvyDesktop?: JarvyDesktop }).jarvyDesktop;
 
-/** Real remote Jarvy server origin (handles Desktop local UI bridge where `window.location.origin` is 127.0.0.1). */
-export const serverOrigin = (): string => desktop()?.serverOrigin || window.location.origin;
+/** The Android mobile shell's bridge (`window.jarvyMobile`), when running inside Jarvy Mobile; undefined elsewhere. */
+export const mobile = (): JarvyMobile | undefined => (window as unknown as { jarvyMobile?: JarvyMobile }).jarvyMobile;
+
+/** Real remote Jarvy server origin (handles Desktop & Mobile local UI bridges where `window.location.origin` is 127.0.0.1). */
+export const serverOrigin = (): string => desktop()?.serverOrigin || mobile()?.getServerOrigin?.() || window.location.origin;
+
+/** Registers ordered `[isOpen, close]` pairs invoked by Android's edge-swipe system Back gesture. */
+export function useMobileBack(closers: readonly [unknown, () => void][]): void {
+  const ref = useRef(closers);
+  ref.current = closers;
+  useEffect(() => {
+    const win = window as unknown as { __jarvyBack?: () => boolean };
+    const invoke = () => {
+      for (const [open, close] of ref.current) { if (open) { close(); return true; } }
+      return false;
+    };
+    win.__jarvyBack = invoke;
+    return () => { if (win.__jarvyBack === invoke) delete win.__jarvyBack; };
+  }, []);
+}
 
 /** A new message for you, as a system notification from the desktop client: a DM, or an @ of you, from someone else,
  * while the window isn't in front. The browser shows these through the tab's count only. */
@@ -45,14 +64,21 @@ export function startFrame(): void {
 }
 const HEADERS = ".ui-column-header";
 
-/** Tells the client the page's theme, and the colours for the window's buttons, drawn over the chat's top right. */
+/** Tells the desktop or mobile shell the page's theme and background colour for native window / status bar chrome. */
 export function syncFrame(mode: "light" | "dark"): void {
   const client = desktop();
-  if (!client?.setTheme) return;
+  const phone = mobile();
+  if (!client?.setTheme && !phone?.setTheme) return;
   const style = getComputedStyle(document.documentElement);
-  // The buttons stop just above the row's bottom line, so the line runs on under them.
-  const height = (parseFloat(style.getPropertyValue("--jv-titlebar")) || 52) - 1;
-  client.setTheme(mode, { background: hex(style.getPropertyValue("--ui-bg-base")), symbol: hex(style.getPropertyValue("--ui-text-secondary")), height });
+  const bg = hex(style.getPropertyValue("--ui-bg-base"));
+  if (client?.setTheme) {
+    // The buttons stop just above the row's bottom line, so the line runs on under them.
+    const height = (parseFloat(style.getPropertyValue("--jv-titlebar")) || 52) - 1;
+    client.setTheme(mode, { background: bg, symbol: hex(style.getPropertyValue("--ui-text-secondary")), height });
+  }
+  if (phone?.setTheme) {
+    phone.setTheme(mode, bg);
+  }
 }
 /** A CSS colour (the tokens are oklch) as #rrggbb, which the window's buttons take. */
 function hex(color: string): string {
