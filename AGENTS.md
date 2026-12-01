@@ -43,4 +43,4 @@ There are no unit tests. Verify with:
 
 - Docs are in English and describe the current state. Process history, verification logs and progress notes do not go into the repository.
 - A design change updates the relevant architecture doc and adds or amends an ADR (decision, why, consequences, what it supersedes).
-- No local paths, ports, user names, credentials or private chat references in code, comments or docs.
+- No public IP addresses (use `https://jarvy.example.com` or RFC 5737 `192.0.2.x` / `198.51.100.x` / `203.0.113.x`), personal local home paths, private keys, ports, user names, credentials or private chat references in code, comments or docs — enforced by `scripts/check-hygiene.mjs` in `npm run check:architecture`.

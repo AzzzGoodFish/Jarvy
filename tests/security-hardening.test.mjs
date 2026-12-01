@@ -130,7 +130,7 @@ test("F4 & F10 & F13: X-Forwarded-For uses rightmost untrusted hop, IPv6 /64 buc
   const reqSpoofed = {
     socket: { remoteAddress: "::ffff:127.0.0.1" },
     headers: {
-      "x-forwarded-for": "9.9.9.9, 198.51.100.10, 10.0.0.5",
+      "x-forwarded-for": "192.0.2.9, 198.51.100.10, 10.0.0.5",
       "x-forwarded-proto": "https",
     },
   };
@@ -142,7 +142,7 @@ test("F4 & F10 & F13: X-Forwarded-For uses rightmost untrusted hop, IPv6 /64 buc
   // Untrusted direct peer cannot spoof X-Forwarded-For or X-Forwarded-Proto
   const reqDirectPublic = {
     socket: { remoteAddress: "203.0.113.88" },
-    headers: { "x-forwarded-for": "1.2.3.4", "x-forwarded-proto": "https" },
+    headers: { "x-forwarded-for": "192.0.2.1", "x-forwarded-proto": "https" },
   };
   assert.equal(clientIpFromIncoming(reqDirectPublic, true), "203.0.113.88");
   assert.equal(isEncryptedRequest(reqDirectPublic, true), false);
