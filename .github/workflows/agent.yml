@@ -1,0 +1,46 @@
+# Zero-Node Go `jarvy-agent` binaries (A111): cross-compiles all 5 targets + SHA-256 checksums and attaches them
+# to GitHub Releases so `@goodfish/jarvy` stays lean (~2 MB) and servers fetch/cache binaries on demand.
+name: Agent binaries
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["agent/**", "scripts/build-agent.mjs", ".github/workflows/agent.yml"]
+  pull_request:
+    paths: ["agent/**", "scripts/build-agent.mjs", ".github/workflows/agent.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: agent/go.mod
+
+      - name: Cross-compile jarvy-agent binaries & SHA-256 checksums
+        run: node scripts/build-agent.mjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvy-agent-binaries
+          path: dist/agent/*
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: dist/agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 120); do gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 && break; sleep 30; done
+          gh release upload "$GITHUB_REF_NAME" jarvy-agent-* --clobber

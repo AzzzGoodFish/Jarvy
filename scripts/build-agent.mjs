@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -58,6 +59,8 @@ for (const target of TARGETS) {
     },
     stdio: "inherit",
   });
+  const sha = createHash("sha256").update(readFileSync(dest)).digest("hex");
+  writeFileSync(`${dest}.sha256`, `${sha}  ${target.file}\n`);
   const mb = (statSync(dest).size / (1024 * 1024)).toFixed(2);
-  console.log(`[build-agent] built ${target.file} (${mb} MiB)`);
+  console.log(`[build-agent] built ${target.file} (${mb} MiB) sha256=${sha.slice(0, 12)}...`);
 }

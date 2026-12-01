@@ -1,4 +1,5 @@
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { chmod, rename, rm, writeFile } from "node:fs/promises";
 import { createHash as shaHash, randomBytes, randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -145,7 +146,18 @@ const AGENT_FILES: Record<string, string> = {
   "win32:x64": "jarvy-agent-win32-x64.exe",
 };
 
+const REPO_RELEASES_BASE = "https://github.com/AzzzGoodFish/Jarvy/releases";
 const agentHashCache = new Map<string, { mtimeMs: number; size: number; sha256: string }>();
+const agentDownloads = new Map<string, Promise<AgentBinaryAsset | null>>();
+
+export interface AgentBinaryAsset {
+  path: string;
+  filename: string;
+  size: number;
+  sha256: string;
+  version: string;
+  open: () => NodeJS.ReadableStream;
+}
 
 function agentFileSha256(path: string, mtimeMs: number, size: number): string {
   const cached = agentHashCache.get(path);
@@ -155,25 +167,98 @@ function agentFileSha256(path: string, mtimeMs: number, size: number): string {
   return digest;
 }
 
-/** Resolves the pre-compiled native `jarvy-agent` binary for `platform`/`arch`, or null when unavailable. */
-export function resolveAgentBinary(
-  platform: string,
-  arch: string,
-): { path: string; filename: string; size: number; sha256: string; version: string; open: () => NodeJS.ReadableStream } | null {
+function readAgentAsset(path: string, filename: string, version: string): AgentBinaryAsset {
+  const st = statSync(path);
+  const sha256 = agentFileSha256(path, st.mtimeMs, st.size);
+  return { path, filename, size: st.size, sha256, version, open: () => createReadStream(path) };
+}
+
+/** Resolves a locally built `jarvy-agent` binary from `dist/agent/`, or null when not present locally. */
+export function resolveAgentBinary(platform: string, arch: string): AgentBinaryAsset | null {
   const filename = AGENT_FILES[`${platform}:${arch}`];
   if (!filename) return null;
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [
-    resolve(here, "../agent", filename),          // bundled dist/server/cli.js -> dist/agent/<file>
-    resolve(here, "../../../../dist/agent", filename), // running from src/server/service/bot/
+    resolve(here, "../agent", filename),
+    resolve(here, "../../../../dist/agent", filename),
   ];
   for (const path of candidates) {
-    if (!existsSync(path)) continue;
-    const st = statSync(path);
-    const sha256 = agentFileSha256(path, st.mtimeMs, st.size);
-    return { path, filename, size: st.size, sha256, version: currentJarvyVersion(), open: () => createReadStream(path) };
+    if (existsSync(path)) return readAgentAsset(path, filename, currentJarvyVersion());
   }
   return null;
+}
+
+async function downloadVerifiedAgent(baseUrl: string, filename: string, destPath: string): Promise<boolean> {
+  const url = `${baseUrl.replace(/\/+$/, "")}/${filename}`;
+  const res = await fetch(url, {
+    headers: { "User-Agent": `jarvy/${currentJarvyVersion()}` },
+    signal: AbortSignal.timeout(90_000),
+  });
+  if (res.status === 404) return false;
+  if (!res.ok) throw new Error(`Agent binary download answered HTTP ${res.status}`);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.length === 0) throw new Error("Downloaded agent binary was empty");
+
+  // Verify against companion `.sha256` sidecar when published alongside the release asset.
+  const shaRes = await fetch(`${url}.sha256`, {
+    headers: { "User-Agent": `jarvy/${currentJarvyVersion()}` },
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (shaRes?.ok) {
+    const expected = (await shaRes.text()).trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+    if (!/^[0-9a-f]{64}$/.test(expected)) throw new Error("Invalid agent SHA-256 checksum file");
+    const actual = shaHash("sha256").update(bytes).digest("hex");
+    if (actual !== expected) throw new Error("Downloaded jarvy-agent SHA-256 checksum mismatch");
+  }
+
+  mkdirSync(dirname(destPath), { recursive: true });
+  const tmp = `${destPath}.part.${process.pid}.${Date.now()}`;
+  try {
+    await writeFile(tmp, bytes, { mode: 0o755 });
+    await chmod(tmp, 0o755);
+    await rename(tmp, destPath);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
+  return true;
+}
+
+/** Resolves `jarvy-agent` from local `dist/agent/`, persistent `<dataDir>/agent-cache/`, or downloads & caches it
+ * on demand from GitHub Releases with SHA-256 verification so `@goodfish/jarvy` stays lean (~2 MB). */
+export async function ensureAgentBinary(dataDir: string, platform: string, arch: string): Promise<AgentBinaryAsset | null> {
+  const filename = AGENT_FILES[`${platform}:${arch}`];
+  if (!filename) return null;
+  const local = resolveAgentBinary(platform, arch);
+  if (local) return local;
+
+  const ver = currentJarvyVersion();
+  const cachedPath = resolve(dataDir, "agent-cache", `v${ver}`, filename);
+  if (existsSync(cachedPath)) return readAgentAsset(cachedPath, filename, ver);
+
+  const key = `${cachedPath}`;
+  const inflight = agentDownloads.get(key);
+  if (inflight) return inflight;
+
+  const job = (async (): Promise<AgentBinaryAsset | null> => {
+    const customBase = process.env.JARVY_AGENT_BASE_URL?.trim();
+    const bases = customBase
+      ? [customBase]
+      : [`${REPO_RELEASES_BASE}/download/v${ver}`, `${REPO_RELEASES_BASE}/latest/download`];
+    for (const base of bases) {
+      try {
+        if (await downloadVerifiedAgent(base, filename, cachedPath)) {
+          return readAgentAsset(cachedPath, filename, ver);
+        }
+      } catch (error) {
+        console.error(`[agent-cache] failed to fetch ${filename} from ${base}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return null;
+  })();
+
+  agentDownloads.set(key, job);
+  try { return await job; } finally { agentDownloads.delete(key); }
 }
 
 /** Resolves the bundled standalone `jarvy-node.mjs` CLI beside the server bundle (A115), or null when not built yet. */

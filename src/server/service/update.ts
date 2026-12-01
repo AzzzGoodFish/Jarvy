@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import {
   compareSemver, type InstallMode, type ServerUpdatePhase, type ServerUpdateProgress,
   type UpdateApplyResult, type UpdateStatus,
@@ -13,7 +13,7 @@ const REPO_RELEASES_API = "https://api.github.com/repos/AzzzGoodFish/Jarvy/relea
 const REPO_RELEASES_URL = "https://github.com/AzzzGoodFish/Jarvy/releases";
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const INITIAL_DELAY_MS = 30_000;
-const NPM_INSTALL_TIMEOUT_MS = 180_000;
+const NPM_INSTALL_TIMEOUT_MS = 300_000;
 const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]/g;
 
 export function detectInstallMode(): InstallMode {
@@ -68,16 +68,52 @@ function cleanNpmLine(raw: string): string | null {
   return line.slice(0, 160);
 }
 
+/** Removes leftover `.jarvy-*` staging dirs/symlinks left by a previously interrupted `npm install -g` (prevents ENOTEMPTY). */
+function cleanStaleNpmStaging(): void {
+  try {
+    const pkgRoot = resolvePackageRoot();
+    const scopeDir = dirname(pkgRoot); // e.g. /usr/local/lib/node_modules/@goodfish
+    const binDir = resolve(scopeDir, "../../../bin"); // e.g. /usr/local/bin
+    for (const dir of [scopeDir, binDir]) {
+      if (!existsSync(dir)) continue;
+      for (const name of readdirSync(dir)) {
+        if (name.startsWith(".jarvy-")) {
+          try { rmSync(resolve(dir, name), { recursive: true, force: true }); } catch { /* ignore */ }
+        }
+      }
+    }
+  } catch { /* best-effort cleanup */ }
+}
+
+/** Builds the `npm install -g` command: lowers CPU priority (`nice`) on Unix so small VPSes keep cloud lease
+ * heartbeats responsive, and detaches into its own systemd scope when supervised by systemd so a fencing shutdown
+ * cannot SIGKILL npm mid-symlink-swap. */
+function buildNpmInstallCommand(version: string): { cmd: string; args: string[] } {
+  const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
+  const npmArgs = ["install", "-g", `${PACKAGE_NAME}@${version}`, "--no-fund", "--no-audit"];
+  if (process.env.JARVY_NPM_REGISTRY) npmArgs.push(`--registry=${process.env.JARVY_NPM_REGISTRY}`);
+  if (process.platform === "win32") return { cmd: npmBin, args: npmArgs };
+
+  const useNice = existsSync("/usr/bin/nice");
+  const inner = useNice ? ["/usr/bin/nice", "-n", "10", npmBin, ...npmArgs] : [npmBin, ...npmArgs];
+  if (process.env.INVOCATION_ID && existsSync("/usr/bin/systemd-run") && process.getuid?.() === 0) {
+    return {
+      cmd: "/usr/bin/systemd-run",
+      args: ["--scope", "--quiet", `--unit=jarvy-update-${process.pid}-${Date.now()}`, "--", ...inner],
+    };
+  }
+  return { cmd: inner[0]!, args: inner.slice(1) };
+}
+
 export async function installNpmPackageVersion(version: string, onDetail?: (line: string) => void): Promise<void> {
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
     throw new ValidationError(`Invalid target version: ${version}`);
   }
-  const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
-  const args = ["install", "-g", `${PACKAGE_NAME}@${version}`, "--no-fund", "--no-audit"];
-  if (process.env.JARVY_NPM_REGISTRY) args.push(`--registry=${process.env.JARVY_NPM_REGISTRY}`);
+  cleanStaleNpmStaging();
+  const { cmd, args } = buildNpmInstallCommand(version);
 
   await new Promise<void>((resolveInstall, rejectInstall) => {
-    const child = spawn(npmBin, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
     const tail: string[] = [];
     let settled = false;
     let bufOut = "";
@@ -104,7 +140,7 @@ export async function installNpmPackageVersion(version: string, onDetail?: (line
       if (settled) return;
       settled = true;
       child.kill("SIGTERM");
-      rejectInstall(new Error("npm install timed out after 180s"));
+      rejectInstall(new Error(`npm install timed out after ${NPM_INSTALL_TIMEOUT_MS / 1000}s`));
     }, NPM_INSTALL_TIMEOUT_MS);
     timer.unref();
 

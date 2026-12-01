@@ -184,10 +184,10 @@ export function deviceDaemonRoute(bots: ApiServices["bots"], account: ApiService
     }
   });
   /** Native zero-Node `jarvy-agent` binary download with SHA-256 + ETag for idle self-updates (A111, A112, A113). */
-  routes.get("/devices/agent", c => {
+  routes.get("/devices/agent", async c => {
     const ip = checkLimit(c, downloadLimiter);
     assertDeviceDownloadAccess(c, bots, account, ip, trustProxy);
-    const { open, filename, size, sha256, version } = bots.devices.agentBinary(c.req.query("platform") ?? "", c.req.query("arch") ?? "");
+    const { open, filename, size, sha256, version } = await bots.devices.agentBinary(c.req.query("platform") ?? "", c.req.query("arch") ?? "");
     const metaHeaders = {
       "X-Agent-Sha256": sha256,
       "X-Agent-Version": version,
