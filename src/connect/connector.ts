@@ -184,6 +184,11 @@ export class Connector {
       },
       handshakeTimeout: 15_000,
       maxPayload: 64 * 2 ** 20,
+      perMessageDeflate: {
+        zlibDeflateOptions: { level: 3, memLevel: 7 },
+        zlibInflateOptions: { chunkSize: 16 * 1024 },
+        threshold: 256,
+      },
       ...(url.protocol === "wss:" && this.options.trust.ca ? { ca: this.options.trust.ca } : {}),
     });
     this.socket = socket;

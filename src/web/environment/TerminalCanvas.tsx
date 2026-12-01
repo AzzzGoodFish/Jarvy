@@ -20,6 +20,8 @@ export interface TerminalCanvasHandle {
   size(): { cols: number; rows: number };
 }
 
+const PAUSE_DELAY_MS = 5_000;
+
 const wsUrl = (id: string) => {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${protocol}//${window.location.host}${TERMINAL_WS_PREFIX}${encodeURIComponent(id)}${TERMINAL_WS_SUFFIX}`;
@@ -76,9 +78,11 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
   const wsRef = useRef<WebSocket | null>(null);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  const pausedRef = useRef(false);
   const themeRef = useRef(theme);
   themeRef.current = theme;
   const fitSyncRef = useRef<() => void>(() => {});
+  const syncStreamRef = useRef<(immediate?: boolean) => void>(() => {});
   const reconnectRef = useRef<() => void>(() => {});
   const callbacksRef = useRef({ onExit, onForeground, onStateSync, onNotice });
   callbacksRef.current = { onExit, onForeground, onStateSync, onNotice };
@@ -117,7 +121,13 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
     paste: pasteFromClipboard,
     sendInput: (data: string) => {
       const ws = wsRef.current;
-      if (ws?.readyState === WebSocket.OPEN && data) ws.send(new TextEncoder().encode(data));
+      if (ws?.readyState === WebSocket.OPEN && data) {
+        if (pausedRef.current) {
+          pausedRef.current = false;
+          ws.send(JSON.stringify({ t: "resume" }));
+        }
+        ws.send(new TextEncoder().encode(data));
+      }
       termRef.current?.focus();
     },
     reconnect: () => reconnectRef.current(),
@@ -169,7 +179,13 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
     const encoder = new TextEncoder();
     const sendInput = (text: string) => {
       const ws = wsRef.current;
-      if (ws?.readyState === WebSocket.OPEN) ws.send(encoder.encode(text));
+      if (ws?.readyState === WebSocket.OPEN) {
+        if (pausedRef.current) {
+          pausedRef.current = false;
+          ws.send(JSON.stringify({ t: "resume" }));
+        }
+        ws.send(encoder.encode(text));
+      }
     };
     const sendResize = () => {
       const ws = wsRef.current;
@@ -268,11 +284,57 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
 
     let disposed = false;
     let retryTimer: number | null = null;
+    let pauseTimer: number | null = null;
     let backoff = 1000;
+
+    const isActiveView = () => visibleRef.current && document.visibilityState === "visible";
+    const clearPauseTimer = () => {
+      if (pauseTimer !== null) {
+        window.clearTimeout(pauseTimer);
+        pauseTimer = null;
+      }
+    };
+    const sendPause = () => {
+      clearPauseTimer();
+      const ws = wsRef.current;
+      if (pausedRef.current || ws?.readyState !== WebSocket.OPEN) return;
+      pausedRef.current = true;
+      ws.send(JSON.stringify({ t: "pause" }));
+    };
+    const sendResume = () => {
+      clearPauseTimer();
+      const ws = wsRef.current;
+      if (!pausedRef.current || ws?.readyState !== WebSocket.OPEN) return;
+      pausedRef.current = false;
+      ws.send(JSON.stringify({ t: "resume" }));
+    };
+    const syncStream = (immediate = false) => {
+      if (disposed) return;
+      if (isActiveView()) {
+        sendResume();
+        return;
+      }
+      if (pausedRef.current || wsRef.current?.readyState !== WebSocket.OPEN) return;
+      if (immediate) {
+        sendPause();
+        return;
+      }
+      if (pauseTimer === null) {
+        pauseTimer = window.setTimeout(() => {
+          pauseTimer = null;
+          if (!disposed && !isActiveView()) sendPause();
+        }, PAUSE_DELAY_MS);
+      }
+    };
+    syncStreamRef.current = syncStream;
+    const onVisibilityChange = () => syncStream(false);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     const connect = () => {
       if (disposed) return;
       if (retryTimer) { window.clearTimeout(retryTimer); retryTimer = null; }
+      clearPauseTimer();
+      pausedRef.current = false;
       const existing = wsRef.current;
       if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
         existing.close(1000);
@@ -285,7 +347,9 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
       ws.onopen = () => {
         if (disposed || wsRef.current !== ws) { ws.close(1000); return; }
         backoff = 1000;
+        pausedRef.current = false;
         setLink("open");
+        if (!isActiveView()) sendPause();
       };
 
       ws.onmessage = event => {
@@ -315,6 +379,8 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
       ws.onclose = event => {
         if (disposed || wsRef.current !== ws) return;
         wsRef.current = null;
+        clearPauseTimer();
+        pausedRef.current = false;
         if (event.code === 1000 || event.code === 4404 || event.code === 1001) {
           setLink("closed");
           return;
@@ -344,6 +410,10 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
     return () => {
       disposed = true;
       fitSyncRef.current = () => {};
+      syncStreamRef.current = () => {};
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      clearPauseTimer();
+      pausedRef.current = false;
       if (retryTimer) window.clearTimeout(retryTimer);
       if (resizeTimer) window.clearTimeout(resizeTimer);
       container.removeEventListener("mouseup", onMouseUp);
@@ -375,6 +445,7 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
   }, [visible, sessionId]);
 
   useEffect(() => {
+    syncStreamRef.current(false);
     if (!visible) {
       const host = hostRef.current;
       if (host && document.activeElement instanceof HTMLElement && host.contains(document.activeElement)) {

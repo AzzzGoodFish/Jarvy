@@ -41,7 +41,20 @@ export function terminalRoutes(terminals: ApiServices["terminals"]) {
   return routes;
 }
 
-const wsServer = new WebSocketServer({ noServer: true, maxPayload: 16 * 2 ** 20 });
+const wsServer = new WebSocketServer({
+  noServer: true,
+  maxPayload: 16 * 2 ** 20,
+  perMessageDeflate: {
+    zlibDeflateOptions: { level: 3, memLevel: 7 },
+    zlibInflateOptions: { chunkSize: 16 * 1024 },
+    clientNoContextTakeover: false,
+    serverNoContextTakeover: false,
+    serverMaxWindowBits: 12,
+    clientMaxWindowBits: 12,
+    concurrencyLimit: 10,
+    threshold: 128,
+  },
+});
 const unauthTerminalWsLimiter = new IpRateLimiter({ maxPerWindow: 30, windowMs: 60_000, burst: 15 });
 
 /** Parses a cookie value from the HTTP `Cookie` header without pulling in extra parsers. */

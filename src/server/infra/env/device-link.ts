@@ -222,7 +222,16 @@ const s=net.connect(path,()=>{s.write(JSON.stringify({key,device,bot,...(contain
 s.on("error",()=>process.exit(1));s.on("close",()=>process.exit(0));process.stdin.on("end",()=>s.end());`;
 
 export class DeviceLinks {
-  private readonly server = new WebSocketServer({ noServer: true, maxPayload: 64 * 2 ** 20 });
+  private readonly server = new WebSocketServer({
+    noServer: true,
+    maxPayload: 64 * 2 ** 20,
+    perMessageDeflate: {
+      zlibDeflateOptions: { level: 3, memLevel: 7 },
+      zlibInflateOptions: { chunkSize: 16 * 1024 },
+      concurrencyLimit: 10,
+      threshold: 256,
+    },
+  });
   private readonly links = new Map<string, Link>();
   private readonly wsAuthFails = new Map<string, { fails: number[]; blockedUntil: number }>();
   private readonly folder = mkdtempSync(join(tmpdir(), "jarvy-devices-"));

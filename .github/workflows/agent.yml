@@ -27,6 +27,10 @@ jobs:
           go-version: "1.24"
           cache-dependency-path: agent/go.mod
 
+      - name: Run Go tests
+        working-directory: agent
+        run: go test ./...
+
       - name: Cross-compile jarvy-agent binaries & SHA-256 checksums
         run: node scripts/build-agent.mjs
 
