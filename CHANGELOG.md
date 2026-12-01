@@ -2,6 +2,21 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.23.0 — 2026-12-01
+
+The database stays at v38 when upgrading from 0.22.x. A server restart ends open terminal sessions.
+
+### Added
+
+- **Jarvy Mobile Android client (`Jarvy-0.23.0-android.apk`).** Ships a lightweight (~3.1 MB) native Kotlin Android app bundling the full web UI behind a hardened `127.0.0.1` HTTP/SSE/WebSocket loopback bridge (`HttpOnly; SameSite=Strict` bridge cookie), with pinned self-signed Root CA verification (no Android system certificate install required), Stealth API Gate (`--api-gate`) header injection, and Keystore-encrypted server profiles.
+- **One-scan Desktop-to-Mobile QR pairing.** Jarvy Desktop (**Settings → Security**) now generates an offline pairing QR code in the main process (never exposing raw gate keys to page JS), and Jarvy Mobile includes an offline zero-GMS CameraX + ZXing QR scanner to import the server address, Root CA fingerprint, and gate key in one scan.
+- **Self-hosted zero-FCM background notifications.** Jarvy Mobile maintains an optional encrypted SSE listener against `/api/events` (with `Last-Event-ID` resume and zero third-party push relays), separating regular messages (`DMs` / `@mentions`) from high-priority **Approvals & Questions** notifications with tap-to-open chat deep links.
+- **In-app Android SHA-256 APK updates and mobile UX polish.** **Settings → About** checks GitHub Releases for newer APKs, verifies streaming `.apk.sha256` checksums, and launches Android's installer via `FileProvider`. Adds edge-to-edge theme sync, Android system Back gesture handling, soft-keyboard bottom-bar hiding, multi-file/photo upload, and a touch terminal shortcut key bar (`Esc`, `Tab`, `^C`, arrows, `|`, `/`, `~`, `Paste`).
+
+### Changed
+
+- **Single-package distribution for `jarvy-node` (A115).** Retires the separate `@goodfish/jarvy-node` npm package and distributes `jarvy-node` exclusively from the Jarvy server (`/api/devices/install-node.sh` and `/api/devices/node.mjs`), matching `jarvy-agent`. Decouples the `jarvy-node.mjs` bundle from root `package.json` versions so UI and server-only releases preserve its exact SHA-256 and compute nodes receive `304 Not Modified` without unnecessary restarts.
+
 ## 0.22.1 — 2026-11-30
 
 The database stays at v38 when upgrading from 0.22.0. A server restart ends open terminal sessions.
