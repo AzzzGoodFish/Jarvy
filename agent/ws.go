@@ -31,7 +31,12 @@ const (
 	wsDeflateMinSize = 256
 )
 
-var wsDeflateTail = []byte{0x00, 0x00, 0xff, 0xff}
+var (
+	wsDeflateTail = []byte{0x00, 0x00, 0xff, 0xff}
+	// RFC 7692 sync-flush tail followed by an empty final stored block (BFINAL=1, BTYPE=00, LEN=0, NLEN=0xffff)
+	// so Go's compress/flate reader terminates cleanly with io.EOF instead of io.ErrUnexpectedEOF.
+	wsInflateTail = []byte{0x00, 0x00, 0xff, 0xff, 0x01, 0x00, 0x00, 0xff, 0xff}
+)
 
 // WSConn is a minimal zero-dependency RFC 6455 WebSocket client connection with optional RFC 7692 permessage-deflate.
 type WSConn struct {
@@ -153,9 +158,9 @@ func deflatePayload(data []byte) ([]byte, bool) {
 }
 
 func inflatePayload(data []byte) ([]byte, error) {
-	combined := make([]byte, len(data)+len(wsDeflateTail))
+	combined := make([]byte, len(data)+len(wsInflateTail))
 	copy(combined, data)
-	copy(combined[len(data):], wsDeflateTail)
+	copy(combined[len(data):], wsInflateTail)
 	r := flate.NewReader(bytes.NewReader(combined))
 	defer r.Close()
 	out, err := io.ReadAll(io.LimitReader(r, wsMaxPayload+1))
