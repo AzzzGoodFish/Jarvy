@@ -1,6 +1,5 @@
-/** What kind of picture a file's first bytes show, for Pi's read tool in any work environment (A50). Mirrors Pi 1.2.0's
- * `detectSupportedImageMimeType` (utils/mime.js), which the package does not export: the formats Pi passes to models,
- * without animated PNG or JPEG-LS. Keep it aligned when upgrading Pi. */
+/** What kind of picture a file's first bytes show, for the read tool in any work environment (A50). Mirrors the
+ * formats models accept, without animated PNG or JPEG-LS. */
 export const IMAGE_SNIFF_BYTES = 4100;
 
 export function imageKind(bytes: Uint8Array): string | null {

@@ -1,12 +1,11 @@
 import { Type } from "typebox";
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { WorkEnvironment } from "../../shared/environment.js";
 import {
   DEFAULT_BASH_WAIT_SECONDS, DEFAULT_JOB_WAIT_SECONDS, MAX_BASH_TIMEOUT_SECONDS,
   MAX_JOB_WAIT_SECONDS, type CommandJobs, type JobTailSnapshot,
 } from "../../shared/jobs.js";
 import type { SecretAccess } from "../../shared/secret.js";
 import { rewritePlaceholders, secretVariable } from "./secret-placeholders.js";
+import type { WorkspaceCallContext, WorkspaceTool, WorkspaceToolProgress } from "./workspace-types.js";
 
 const UPDATE_THROTTLE_MS = 150;
 
@@ -42,38 +41,24 @@ const bashJobSchema = Type.Object({
   })),
 });
 
-export interface BashCallContext {
-  env: WorkEnvironment;
-  name: string;
-  toolCallId: string | null;
-}
-
-/** Background-capable `bash` and standalone `bash_job` tools (A98). Short commands return synchronously as Pi's bash
- * does; long commands or commands hit by a turn interrupt detach without killing the process and auto-notify on exit. */
-export function bashTools(current: () => BashCallContext, jobs: CommandJobs, secrets?: SecretAccess): ToolDefinition[] {
-  const bash: ToolDefinition = {
+/** Engine-neutral background-capable `bash` and standalone `bash_job` tools (A98). Short commands return synchronously;
+ * long commands or commands hit by a turn interrupt detach without killing the process and auto-notify on exit. */
+export function bashTools(current: () => WorkspaceCallContext, jobs: CommandJobs, secrets?: SecretAccess): WorkspaceTool[] {
+  const bash: WorkspaceTool = {
     name: "bash",
-    label: "bash",
     description: `Execute a bash command in the current working directory. Returns stdout and stderr (truncated to last 2000 lines or 50KB; full output saved to a temp file when truncated). Waits up to waitSeconds (default ${DEFAULT_BASH_WAIT_SECONDS}; 0 starts in background immediately). If still running after waitSeconds, or if a new message interrupts the turn, the command stays running in the background and returns a job ID — you are notified automatically when it finishes, and can inspect, wait on, or stop it with bash_job. Optionally provide a hard timeout in seconds to kill the command if it runs too long.`,
     promptSnippet: "Execute bash commands (detaches long commands to background automatically)",
     parameters: bashSchema,
     outputSchema: bashOutputSchema,
-    constrainedSampling: { type: "json_schema", strict: "prefer" },
-    execute: async (
-      _toolCallId: string,
-      rawParams: unknown,
-      signal: AbortSignal | undefined,
-      onUpdate: ((partial: { content: { type: "text"; text: string }[]; details: unknown }) => void) | undefined,
-      ctx: unknown,
-    ) => {
+    execute: async (rawParams, context) => {
       const params = rawParams as { command: string; waitSeconds?: number; timeout?: number };
       const { env, name, toolCallId } = current();
-      const cwd = (ctx as { cwd?: string } | undefined)?.cwd || env.cwd;
+      const cwd = context.cwd || env.cwd;
       const waitSeconds = resolveWaitSeconds(params.waitSeconds);
       const timeout = resolveTimeout(params.timeout);
       const prepared = withSecrets(params.command, secrets);
       if (prepared.names.length) {
-        secrets!.record(prepared.names, { environmentId: env.id, toolCallId, detail: params.command });
+        secrets!.record(prepared.names, { environmentId: env.id, toolCallId: toolCallId ?? context.toolCallId, detail: params.command });
       }
       const jobId = jobs.start({
         displayCommand: params.command, execCommand: prepared.command, env, envName: name, cwd,
@@ -81,9 +66,9 @@ export function bashTools(current: () => BashCallContext, jobs: CommandJobs, sec
         ...(prepared.values ? { secrets: prepared.values } : {}),
         masker: secrets?.masker(),
       });
-      const progress = onUpdate ? createProgressEmitter(onUpdate) : undefined;
+      const progress = context.onProgress ? createProgressEmitter(context.onProgress) : undefined;
       try {
-        const result = await jobs.wait(jobId, { waitMs: waitSeconds * 1000, signal, onProgress: progress?.push });
+        const result = await jobs.wait(jobId, { waitMs: waitSeconds * 1000, signal: context.signal, onProgress: progress?.push });
         progress?.stop();
         const wallSec = Math.round(result.durationMs / 100) / 10;
         if (result.state === "running") {
@@ -94,7 +79,7 @@ export function bashTools(current: () => BashCallContext, jobs: CommandJobs, sec
             + `Use bash_job(action="read"|"wait"|"stop", jobId="${result.id}") to inspect, wait, or stop it.`;
           const body = formatTail(result, "(no output yet)");
           return {
-            content: [{ type: "text", text: `${header}\n\n${body}` }],
+            text: `${header}\n\n${body}`,
             details: { jobId: result.id, status: "running", ...(result.fullOutputPath ? { fullOutputPath: result.fullOutputPath } : {}) },
             structuredContent: {
               output: result.output, truncated: result.truncated,
@@ -125,37 +110,35 @@ export function bashTools(current: () => BashCallContext, jobs: CommandJobs, sec
         };
         if (result.exitCode !== 0) {
           return {
-            content: [{ type: "text", text: appendStatus(outputText, `Command exited with code ${result.exitCode}`) }],
+            text: appendStatus(outputText, `Command exited with code ${result.exitCode}`),
             details, structuredContent, isError: true,
           };
         }
-        return { content: [{ type: "text", text: outputText }], details, structuredContent };
+        return { text: outputText, details, structuredContent };
       } finally {
         progress?.stop();
       }
     },
-  } as unknown as ToolDefinition;
+  };
 
-  const bashJob: ToolDefinition = {
+  const bashJob: WorkspaceTool = {
     name: "bash_job",
-    label: "bash_job",
     description: "Manage background bash commands started by bash. Actions: list (show running and recent finished jobs), read (read output lines by jobId, with optional 1-based fromLine and limit), wait (wait up to waitSeconds, default 30, without killing on interrupt), stop (terminate a running job).",
     promptSnippet: "List, read, wait on, or stop background bash jobs",
     parameters: bashJobSchema,
-    constrainedSampling: { type: "json_schema", strict: "prefer" },
-    execute: async (_toolCallId: string, rawParams: unknown, signal: AbortSignal | undefined) => {
+    execute: async (rawParams, context) => {
       const params = rawParams as { action: "list" | "read" | "wait" | "stop"; jobId?: string; fromLine?: number; limit?: number; waitSeconds?: number };
       switch (params.action) {
         case "list": {
           const all = jobs.list();
-          if (!all.length) return textResult("No background commands.");
+          if (!all.length) return { text: "No background commands." };
           const lines = all.map(job => {
             const sec = (job.durationMs / 1000).toFixed(1);
             const exit = job.exitCode !== null ? ` exit=${job.exitCode}` : "";
             const log = job.fullOutputPath ? ` log=${job.fullOutputPath}` : "";
             return `${job.id} [${job.status}] ${sec}s${exit} lines=${job.totalLines} env=${job.env}${log} :: ${job.command}`;
           });
-          return textResult(lines.join("\n"));
+          return { text: lines.join("\n") };
         }
         case "read": {
           const id = requireJobId(params.jobId, "read");
@@ -177,7 +160,7 @@ export function bashTools(current: () => BashCallContext, jobs: CommandJobs, sec
           }
           if (res.error) notes.push(`[Error: ${res.error}]`);
           const head = `[${res.status}] job=${res.id} (${sec}s${exit}, lines ${res.fromLine}-${res.toLine} of ${res.totalLines}${more}) env=${res.env}`;
-          return textResult([head, ...notes, "", res.output || "(no output)"].join("\n"));
+          return { text: [head, ...notes, "", res.output || "(no output)"].join("\n") };
         }
         case "wait": {
           const id = requireJobId(params.jobId, "wait");
@@ -185,16 +168,16 @@ export function bashTools(current: () => BashCallContext, jobs: CommandJobs, sec
           if (!Number.isFinite(waitSeconds) || waitSeconds <= 0 || waitSeconds > MAX_JOB_WAIT_SECONDS) {
             throw new Error(`Invalid waitSeconds: must be between 1 and ${MAX_JOB_WAIT_SECONDS}`);
           }
-          const res = await jobs.wait(id, { waitMs: waitSeconds * 1000, signal });
+          const res = await jobs.wait(id, { waitMs: waitSeconds * 1000, signal: context.signal });
           const sec = (res.durationMs / 1000).toFixed(1);
           if (res.state === "running") {
             const reason = res.detachedBy === "interrupt" ? `turn interrupted after ${sec}s, still running in background`
               : `still running after ${sec}s`;
-            return textResult(`[running] job=${res.id} (${reason}; you will be notified automatically when it exits)\n\n${formatTail(res, "(no output yet)")}`);
+            return { text: `[running] job=${res.id} (${reason}; you will be notified automatically when it exits)\n\n${formatTail(res, "(no output yet)")}` };
           }
           const exit = res.exitCode !== null ? `, exit ${res.exitCode}` : "";
           const err = res.error ? `${res.error}\n\n` : "";
-          return textResult(`[${res.status}] job=${res.id} (${sec}s${exit})\n\n${err}${formatTail(res, "(no output)")}`);
+          return { text: `[${res.status}] job=${res.id} (${sec}s${exit})\n\n${err}${formatTail(res, "(no output)")}` };
         }
         case "stop": {
           const id = requireJobId(params.jobId, "stop");
@@ -203,17 +186,13 @@ export function bashTools(current: () => BashCallContext, jobs: CommandJobs, sec
           const exit = res.exitCode !== null ? `, exit ${res.exitCode}` : "";
           const label = res.alreadyFinished ? `already ${res.status}` : res.status;
           const log = res.fullOutputPath ? ` [Full output: ${res.fullOutputPath}]` : "";
-          return textResult(`[${label}] job=${res.id} (${sec}s${exit}, ${res.totalLines} lines)${log}\n\n${res.output || "(no output)"}`);
+          return { text: `[${label}] job=${res.id} (${sec}s${exit}, ${res.totalLines} lines)${log}\n\n${res.output || "(no output)"}` };
         }
       }
     },
-  } as unknown as ToolDefinition;
+  };
 
   return [bash, bashJob];
-}
-
-function textResult(text: string) {
-  return { content: [{ type: "text" as const, text }], details: {} };
 }
 
 function requireJobId(jobId: string | undefined, action: string): string {
@@ -278,7 +257,7 @@ function formatSize(bytes: number): string {
 
 const appendStatus = (text: string, status: string) => `${text ? `${text}\n\n` : ""}${status}`;
 
-function createProgressEmitter(onUpdate: (partial: { content: { type: "text"; text: string }[]; details: unknown }) => void) {
+function createProgressEmitter(onProgress: (update: WorkspaceToolProgress) => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let latest: JobTailSnapshot | null = null;
   let lastEmit = 0;
@@ -288,7 +267,7 @@ function createProgressEmitter(onUpdate: (partial: { content: { type: "text"; te
     const snap = latest;
     latest = null;
     lastEmit = Date.now();
-    onUpdate({ content: [{ type: "text", text: snap.output }], details: snap.fullOutputPath ? { fullOutputPath: snap.fullOutputPath } : undefined });
+    onProgress({ text: snap.output, details: snap.fullOutputPath ? { fullOutputPath: snap.fullOutputPath } : undefined });
   };
   return {
     push: (snap: JobTailSnapshot) => {

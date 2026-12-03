@@ -8,9 +8,10 @@ import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, typ
 import type { Store } from "../storage/store.js";
 import type { Bot } from "../../shared/models.js";
 import { reportedContext, type ContextEntry } from "./context.js";
-import { PromptLog, type PromptChange } from "./prompt-change.js";
+import { PromptLog, type PromptChange } from "../../shared/prompt-change.js";
 import type { PromptPart } from "../../shared/prompt.js";
 import { RuntimeFault, type BotPhase, type ContextUsage, type ModelSelection, type SessionRef } from "../../shared/runtime.js";
+import { PI_SESSION_CAPABILITIES, type BotSession, type PromptResult, type SessionCapabilities } from "../../shared/session.js";
 import { CredentialCoordinator } from "../credentials/coordinator.js";
 import { ConnectionCredentials, CurrentCredentials } from "./credentials.js";
 import { installModel } from "./model.js";
@@ -56,8 +57,8 @@ export interface SessionOptions {
 }
 /** The longest we wait for one provider request (Pi's default is five minutes). */
 const HTTP_IDLE_TIMEOUT_MS = 900_000;
-/** How one prompt ended, translated from Pi's events; `error` is Pi's own message for a failure. */
-export type PromptResult = { outcome: "completed" | "interrupted" } | { outcome: "failed"; error: string };
+
+export type { BotSession, PromptResult, SessionCapabilities };
 
 /** Room kept for compaction (A40): Pi's summary may use 80% of it, thinking included. Pi's 16k default left a model
  * thinking at a high level no room to finish the summary, every compaction failed and the context filled up (10/13).
@@ -66,29 +67,11 @@ export function compactionReserve(contextWindow: number): number {
   return Math.min(65_536, Math.max(16_384, Math.min(32_768, Math.floor(contextWindow / 4)), Math.floor(contextWindow * 0.13)));
 }
 
-export interface BotSession {
-  readonly context?: ContextUsage;
-  readonly thinkingLevel?: string;
-  readonly sessionId: string;
-  readonly sessionFile: string;
-  prompt(xml: string): Promise<PromptResult>;
-  /** Queues a notice into the running turn (A39): delivered after the current tool batch, before the next
-   * request. Only while a prompt is active; otherwise the caller keeps it for the next batch. */
-  steer(xml: string): boolean;
-  requestAbort(): void;
-  configure(selection: ModelSelection): Promise<string>;
-  /** How the live system prompt differs from the newest one the model knows (A56); null when it doesn't. */
-  promptChange(): PromptChange | null;
-  /** That change went to the model with a batch. */
-  promptTold(change: PromptChange): void;
-  /** Appends a self-authored compaction checkpoint directly to the session file (A99), dropping all prior context. */
-  handoff(summary: string, tokensBefore: number): void;
-  dispose(): Promise<void>;
-}
 export type SessionFactory = (options: SessionOptions) => Promise<BotSession>;
 
 /** All SDK event names, models and resources stay behind this adapter. */
 export class PiSession implements BotSession {
+  readonly capabilities: SessionCapabilities = PI_SESSION_CAPABILITIES;
   private session!: AgentSession;
   private settings!: SettingsManager;
   private unsubscribe?: () => void;

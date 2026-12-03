@@ -45,6 +45,9 @@ export const handoffTools = [
     const wantContinue = Boolean(args.continue);
     const check = context.scope.handoff.check(wantContinue);
     if (!check.ok) {
+      if (check.code === "native_compaction") {
+        throw new ChatError(409, "This model backend manages context compaction automatically; context.handoff is not needed.");
+      }
       if (check.code === "twice") throw new ChatError(409, "You already staged a context handoff in this turn.");
       if (check.code === "continue_limit") {
         throw new ChatError(409, `You have already auto-continued ${check.maxContinues} times in a row without new input. Call context.handoff without continue=true (or post a status update in chat) and wait for the next message.`);

@@ -17,7 +17,7 @@ import type { ToolCall } from "./registry.js";
 export interface HandoffPort {
   check(wantContinue: boolean):
     | { ok: true }
-    | { ok: false; code: "twice" | "too_early" | "continue_limit"; tokens: number | null; limit: number; threshold: number; maxContinues: number };
+    | { ok: false; code: "twice" | "too_early" | "continue_limit" | "native_compaction"; tokens: number | null; limit: number; threshold: number; maxContinues: number };
   stage(staged: StagedHandoff): void;
 }
 
