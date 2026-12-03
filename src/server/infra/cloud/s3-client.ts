@@ -1,4 +1,9 @@
 import { createHash, createHmac } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { rm } from "node:fs/promises";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { combineSignals } from "../../shared/shutdown.js";
 
 /** Minimal zero-dependency S3 Signature Version 4 client (A107).
@@ -179,6 +184,7 @@ export class S3Client {
       headers?: Record<string, string>;
       body?: Uint8Array;
       signal?: AbortSignal;
+      timeoutMs?: number;
     } = {},
   ): Promise<Response> {
     const { url, canonicalUri, canonicalQuery, host } = this.target(key, options.query);
@@ -189,7 +195,7 @@ export class S3Client {
       method,
       headers,
       ...(body ? { body: new Uint8Array(body.buffer as ArrayBuffer, body.byteOffset, body.byteLength) } : {}),
-      signal: combineSignals(this.timeoutMs, options.signal),
+      signal: combineSignals(options.timeoutMs ?? this.timeoutMs, options.signal),
     });
     return res;
   }
@@ -216,6 +222,37 @@ export class S3Client {
     if (!res.ok) throw await toS3Error(res, `GET ${key}`);
     const body = Buffer.from(await res.arrayBuffer());
     return { body, etag: this.extractVersion(res), size: body.length };
+  }
+
+  /** Streams an S3 object directly to a local file without buffering multi-hundred-MB payloads in RAM. */
+  async getToFile(
+    key: string,
+    filePath: string,
+    options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<{ etag: string; size: number } | null> {
+    const timeoutMs = Math.max(this.timeoutMs, options.timeoutMs ?? 180_000);
+    const res = await this.send("GET", key, { signal: options.signal, timeoutMs });
+    if (res.status === 404) return null;
+    if (!res.ok) throw await toS3Error(res, `GET ${key}`);
+    const etag = this.extractVersion(res);
+    const out = createWriteStream(filePath, { mode: 0o600 });
+    let bytes = 0;
+    try {
+      if (res.body) {
+        const src = Readable.fromWeb(res.body as unknown as WebReadableStream<Uint8Array>);
+        src.on("data", (chunk: Buffer | Uint8Array) => { bytes += chunk.byteLength; });
+        await pipeline(src, out);
+      } else {
+        const buf = Buffer.from(await res.arrayBuffer());
+        bytes = buf.length;
+        await pipeline(Readable.from([buf]), out);
+      }
+      return { etag, size: bytes };
+    } catch (err) {
+      out.destroy();
+      await rm(filePath, { force: true }).catch(() => {});
+      throw err;
+    }
   }
 
   async put(

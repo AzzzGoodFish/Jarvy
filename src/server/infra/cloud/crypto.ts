@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, scryptSync } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { createGzip, gunzipSync, gzip, gzipSync } from "node:zlib";
+import { createReadStream, createWriteStream } from "node:fs";
+import { open, rm, writeFile } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { createGunzip, createGzip, gunzipSync, gzip, gzipSync } from "node:zlib";
 import { promisify } from "node:util";
 
 const gzipAsync = promisify(gzip);
@@ -190,4 +192,67 @@ export function decryptEnvelope(envelope: Buffer, key: Buffer, objectKey: string
   decipher.setAuthTag(tag);
   const payload = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
   return (flags & FLAG_GZIP) ? gunzipSync(payload, { maxOutputLength: MAX_GUNZIP_BYTES }) : payload;
+}
+
+/** Streaming AES-256-GCM envelope decryption + optional gunzip directly to a destination file.
+ * Keeps peak RAM under a few MB even for multi-hundred-MB SQLite history backups, and removes
+ * `destPath` if authentication (GCM tag / AAD) or decompression fails. */
+export async function decryptFileEnvelope(srcPath: string, destPath: string, key: Buffer, objectKey: string): Promise<void> {
+  const fh = await open(srcPath, "r");
+  let header: Buffer;
+  let tag: Buffer;
+  let fileSize: number;
+  try {
+    const info = await fh.stat();
+    fileSize = info.size;
+    if (fileSize < HEADER_BYTES + TAG_BYTES) {
+      throw new Error(`Corrupt cloud envelope for ${objectKey}`);
+    }
+    header = Buffer.allocUnsafe(HEADER_BYTES);
+    const { bytesRead: hRead } = await fh.read(header, 0, HEADER_BYTES, 0);
+    if (hRead !== HEADER_BYTES || !header.subarray(0, MAGIC.length).equals(MAGIC)) {
+      throw new Error(`Corrupt cloud envelope for ${objectKey}`);
+    }
+    tag = Buffer.allocUnsafe(TAG_BYTES);
+    const { bytesRead: tRead } = await fh.read(tag, 0, TAG_BYTES, fileSize - TAG_BYTES);
+    if (tRead !== TAG_BYTES) {
+      throw new Error(`Corrupt cloud envelope for ${objectKey}`);
+    }
+  } finally {
+    await fh.close();
+  }
+
+  const flags = header[MAGIC.length]!;
+  if ((flags & ~FLAG_GZIP) !== 0) {
+    throw new Error(`Unsupported cloud envelope flags (${flags}) for ${objectKey}`);
+  }
+  const iv = header.subarray(MAGIC.length + 1, HEADER_BYTES);
+  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAAD(Buffer.from(`jarvy-cloud:v1:${objectKey}`, "utf8"));
+  decipher.setAuthTag(tag);
+
+  const ciphertextBytes = fileSize - HEADER_BYTES - TAG_BYTES;
+  try {
+    if (ciphertextBytes === 0) {
+      const payload = decipher.final();
+      const plain = (flags & FLAG_GZIP) ? gunzipSync(payload, { maxOutputLength: MAX_GUNZIP_BYTES }) : payload;
+      await writeFile(destPath, plain, { mode: 0o600 });
+      return;
+    }
+    const src = createReadStream(srcPath, {
+      start: HEADER_BYTES,
+      end: fileSize - TAG_BYTES - 1,
+      highWaterMark: 256 * 1024,
+    });
+    const out = createWriteStream(destPath, { mode: 0o600 });
+    if (flags & FLAG_GZIP) {
+      const gunzip = createGunzip({ maxOutputLength: MAX_GUNZIP_BYTES });
+      await pipeline(src, decipher, gunzip, out);
+    } else {
+      await pipeline(src, decipher, out);
+    }
+  } catch (err) {
+    await rm(destPath, { force: true }).catch(() => {});
+    throw err;
+  }
 }

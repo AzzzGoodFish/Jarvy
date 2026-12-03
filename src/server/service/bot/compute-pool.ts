@@ -131,6 +131,18 @@ export class ComputePool {
 
   /** Ensures a Bot's container or KVM VM is running on a remote compute node, syncing latest workspace from S3 first. */
   async ensure(botId: string, record: EnvironmentRecord): Promise<RemotePlacement> {
+    const type = computerType(record);
+    const existing = this.placements.get(botId);
+    if (
+      existing
+      && existing.state === "running"
+      && existing.type === type
+      && (!record.spec.computeNode || existing.deviceId === record.spec.computeNode)
+      && this.deps.links.online(existing.deviceId)
+      && !this.deps.links.paused(existing.deviceId)
+    ) {
+      return existing;
+    }
     const inflight = this.ensuring.get(botId);
     if (inflight) return inflight;
     const task = this.doEnsure(botId, record).finally(() => this.ensuring.delete(botId));
@@ -190,14 +202,21 @@ export class ComputePool {
       return { placement, env };
     };
 
+    const isTransportError = (error: unknown): boolean => {
+      const msg = error instanceof Error ? error.message : String(error);
+      return /connection closed|socket|relay|not running|no such container|domain is not running|econnreset|epipe|broken pipe|device.*offline/i.test(msg);
+    };
+
     const runExec = async (command: string | readonly string[], options: ExecOptions) => {
       const { placement, env } = await getEnv();
-      const pulled = await this.pullWorkspaceToNode(botId, placement.deviceId);
-      if (pulled && placement.type === "vm") {
-        await this.deps.links.callRpc(placement.deviceId, "vm_sync_in", { botId, domain: placement.container }, 120_000).catch(() => {});
-      }
       try {
         return await env.exec(command, options);
+      } catch (error) {
+        if (isTransportError(error)) {
+          this.placements.delete(botId);
+          await this.disconnect(botId);
+        }
+        throw error;
       } finally {
         this.scheduleWorkspacePush(botId, placement.deviceId);
       }
@@ -207,6 +226,12 @@ export class ComputePool {
       const { placement, env } = await getEnv();
       try {
         return await op(env);
+      } catch (error) {
+        if (isTransportError(error)) {
+          this.placements.delete(botId);
+          await this.disconnect(botId);
+        }
+        throw error;
       } finally {
         if (mutates) this.scheduleWorkspacePush(botId, placement.deviceId);
       }
@@ -366,7 +391,13 @@ export class ComputePool {
     const op = p.type === "vm" ? "vm_stats" : "sandbox_stats";
     const param = p.type === "vm" ? { domain: p.container } : { container: p.container };
     const stats = await this.deps.links.callRpc<StatsReply>(p.deviceId, op, param, 25_000).catch(() => null);
-    if (!stats || stats.state !== "running") return null;
+    if (!stats || stats.state !== "running") {
+      if (stats && (stats.state === "stopped" || stats.state === "missing")) {
+        p.state = "stopped";
+        void this.disconnect(botId);
+      }
+      return null;
+    }
     if (stats.ip && stats.ip !== p.ip) p.ip = stats.ip;
     return stats;
   }
