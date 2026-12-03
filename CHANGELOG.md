@@ -2,6 +2,21 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.24.2 — 2026-12-03
+
+The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
+
+### Improved
+
+- **Unified Web-API-style list filtering, pagination, and `to_file` export across Bot tools.** `chats.list` now defaults to `status="open"` (omitting finished threads while reporting `hiddenDoneThreads`), `tasks.list` defaults to `state="open"` (active + paused while reporting `doneCount`), and `chats.list`, `tasks.list`, `threads.list`, `messages.read`, and `messages.search` support consistent filtering (`query`, `status`/`state`, `type`), item-boundary byte-budgeted pagination (`limit`/`offset`/`hasMore`), and `to_file=true` export to `temp/`.
+- **Cold-safe `temp/` output spillover & Eager Antigravity CLI MCP tools.** Oversized MCP tool outputs (> 8 KB after secret masking) spill cleanly into the Bot's `temp/` directory with an inline preview and `read(...)` path; `Workspace.writeTempFile` and `read` serve `temp/` directly without cold-booting a stopped remote sandbox (and fall back cleanly when warm). `AgyDriver` now writes `.agents/mcp_config.json` with `eager: true` on all Jarvy tools so `agy` exposes native schemas directly, and CLI system prompts omit Pi-only `codemode`.
+- **Save-safe Model Settings & 60 s CLI probe cache.** Saving a model connection no longer unmounts and remounts `ProviderEditor`, eliminating unnecessary CLI probes, model catalog refreshes, and quota reloads on every save; `ModelService` caches CLI probe/catalog results for 60 seconds with `?refresh=1` bypass on explicit recheck.
+
+### Fixed
+
+- **Cloud Sync streaming restore & incremental SHA-256 skip.** Replaces full-buffer decryption during startup restore with streaming `S3Client.getToFile()` + `decryptFileEnvelope()` (keeping peak RAM low even on 300+ MB history backups to eliminate OOM crash loops on 2 GB hosts), skips re-downloading local DB/history/session files whose SHA-256 already matches the manifest, and cleans up stale `.cloud-*.sqlite` / `*.restore.part` temp files on startup.
+- **`ComputePool` warm placement caching.** `ComputePool.ensure()` now reuses already-running placements on online compute nodes instead of re-running S3 workspace pulls and `vm_ensure` RPCs on every file/command call, cutting warm remote VM tool latency from ~12 s to sub-second while invalidating cleanly on disconnect, stop, or transport errors.
+
 ## 0.24.1 — 2026-12-03
 
 The database stays at v39 when upgrading from 0.24.0. A server restart ends open terminal sessions.
