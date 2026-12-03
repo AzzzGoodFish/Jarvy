@@ -1,11 +1,11 @@
 import type { QuotaCheck, QuotaReading } from "./read.js";
-import { antigravity, codex, codexHeaders, copilot, kimi, openrouter } from "./providers.js";
+import { codex, codexHeaders, copilot, kimi, openrouter } from "./providers.js";
 import { anthropic, anthropicHeaders } from "./anthropic.js";
 
 export { QuotaHttpError, type QuotaReading } from "./read.js";
 
 /** The subscription providers whose limits Jarvy can read (A94), by Pi provider ID. */
-const CHECKS: Record<string, QuotaCheck> = { antigravity, "kimi-coding": kimi, "openai-codex": codex, "github-copilot": copilot, openrouter, anthropic };
+const CHECKS: Record<string, QuotaCheck> = { "kimi-coding": kimi, "openai-codex": codex, "github-copilot": copilot, openrouter, anthropic };
 /** Providers that can't tell their limits, with the page that shows them. */
 const PAGES: Record<string, string> = { openai: "https://chatgpt.com/settings/usage" };
 /** Providers whose model replies carry the limits. */

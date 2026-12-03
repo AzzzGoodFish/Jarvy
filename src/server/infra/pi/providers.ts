@@ -1,14 +1,12 @@
 import { ModelRuntime, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
 import type { Api, Model, Provider } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
-import { antigravityProvider } from "./antigravity/provider.js";
-import { antigravityPrice } from "./antigravity/prices.js";
 
 /** Providers of Jarvy's own, beside the ones Pi has built in (A91): Pi objects like those, by ID. */
-const OWN: Record<string, (models?: readonly Model<Api>[]) => Provider> = { antigravity: antigravityProvider };
+const OWN: Record<string, (models?: readonly Model<Api>[]) => Provider> = {};
 /** Where an own provider's models take their price from, given the catalog's entries by provider and model ID. */
 type Price = (id: string, listed: (provider: string, id: string) => Model<Api>["cost"] | undefined) => Model<Api>["cost"] | undefined;
-const PRICES: Record<string, Price> = { antigravity: antigravityPrice };
+const PRICES: Record<string, Price> = {};
 
 /** One of Jarvy's own providers, listing `models` instead of its own when given; undefined for Pi's. */
 export const ownProvider = (id: string, models?: readonly Model<Api>[]): Provider | undefined => OWN[id]?.(models);
