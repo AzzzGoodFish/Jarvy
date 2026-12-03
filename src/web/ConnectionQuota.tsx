@@ -7,8 +7,8 @@ import { formatDate, formatNumber, getLocale, t } from "./i18n";
 import { errorText } from "./errors";
 import "./styles/quota.css";
 
-/** A connection that may have usage limits to show (A94): signed in to a subscription provider Jarvy reads them from. */
-export const hasQuota = (connection: ModelConnection) => connection.authType === "oauth" && connection.configured && QUOTA_PROVIDERS.includes(connection.providerName);
+/** A connection that may have usage limits to show (A94): signed in to a subscription or CLI provider Jarvy reads them from. */
+export const hasQuota = (connection: ModelConnection) => (connection.authType === "oauth" || connection.authType === "cli") && connection.configured && QUOTA_PROVIDERS.includes(connection.providerName);
 /** Below this share a limit is shown as running low. */
 const LOW = 0.2;
 
