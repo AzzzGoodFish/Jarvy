@@ -77,7 +77,7 @@ export const common: Part<typeof en> = {
   "about.gitCheckoutHint": "当前从 git 源码目录运行，请使用 `git pull && npm run build` 更新。",
 
   "status.signedIn": "已登录",
-  "status.cliReady": "CLI 后端",
+  "status.cliReady": "Agent CLI",
   "status.signedOut": "未登录",
   "status.configured": "已配置",
   "status.notConfigured": "未配置",

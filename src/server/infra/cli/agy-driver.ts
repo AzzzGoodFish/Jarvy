@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CliBackendStatus, ConfiguredModel, QuotaWindow } from "../../../contract/models.js";
 import type { CliDriver, CliQuotaReading, CliSpawnParams, CliSpawnSpec, CliStreamEvent, CliUsage } from "./driver.js";
@@ -26,9 +27,22 @@ function agyBinary(): string {
 function cliEnv(): Record<string, string | undefined> {
   return {
     ...process.env,
+    // Systemd units often omit `$HOME`, which breaks Go's `os.UserHomeDir()`; fall back to Node's `/etc/passwd` lookup.
+    HOME: process.env.HOME?.trim() || homedir(),
     GOGC: process.env.JARVY_CLI_GOGC?.trim() || DEFAULT_GOGC,
     GOMEMLIMIT: process.env.JARVY_CLI_GOMEMLIMIT?.trim() || DEFAULT_GOMEMLIMIT,
   };
+}
+
+/** Extracts a concise, human-readable single-line reason from verbose CLI/Go stack traces. */
+export function summarizeCliError(raw: string): string {
+  const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const preferred = lines.find(line => /^Failed to start:/i.test(line))
+    ?? lines.find(line => /^Error:/i.test(line))
+    ?? lines[lines.length - 1]
+    ?? raw.trim();
+  const compact = preferred.replace(/\s+/g, " ").trim();
+  return compact.length > 240 ? `${compact.slice(0, 239)}…` : compact;
 }
 
 function runCommand(command: string, args: string[], timeoutMs: number, signal?: AbortSignal): Promise<{ stdout: string; stderr: string }> {
@@ -246,7 +260,7 @@ export class AgyDriver implements CliDriver {
       if (code === "ENOENT") {
         return { available: false, authenticated: false, binary: bin, detail: `CLI binary "${bin}" not found in PATH.` };
       }
-      return { available: false, authenticated: false, binary: bin, detail: error instanceof Error ? error.message : String(error) };
+      return { available: false, authenticated: false, binary: bin, detail: summarizeCliError(error instanceof Error ? error.message : String(error)) };
     }
 
     try {
@@ -264,7 +278,7 @@ export class AgyDriver implements CliDriver {
         authenticated: false,
         binary: bin,
         version,
-        detail: error instanceof Error ? error.message : String(error),
+        detail: summarizeCliError(error instanceof Error ? error.message : String(error)),
       };
     }
   }

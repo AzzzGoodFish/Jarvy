@@ -17,7 +17,7 @@ export const settings: Part<typeof en> = {
 
   "group.custom": "自定义 API",
   "group.subscription": "订阅服务",
-  "group.cli": "CLI 后端",
+  "group.cli": "Agent CLI",
   "group.apiKey": "API Key",
 
   "models.add": "添加 Provider",

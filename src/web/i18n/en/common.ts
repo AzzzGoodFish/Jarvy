@@ -74,7 +74,7 @@ export const common = {
   "about.gitCheckoutHint": "Running from a git source checkout. Pull the latest commits and run `npm run build` to update.",
 
   "status.signedIn": "Signed in",
-  "status.cliReady": "CLI backend",
+  "status.cliReady": "Agent CLI",
   "status.signedOut": "Signed out",
   "status.configured": "Ready",
   "status.notConfigured": "Not set up",
