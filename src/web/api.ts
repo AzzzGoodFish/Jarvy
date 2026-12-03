@@ -12,7 +12,7 @@ import type {
 import type { UpdateApplyResult, UpdateStatus } from "../contract/update";
 import type { PortRange, PublishedPort } from "../contract/ports";
 import type { ComputerLimits, ComputerResources, ComputerType, HostKeys, SshMachine, VmSupport, Device } from "../contract/environment";
-import type { AutoconfigResult, BotColor, BotModelGroup, ConfiguredModel, ConnectionQuota, LoginState, ModelConnection, ModelInput, ModelResetPlan, ProviderOption } from "../contract/models";
+import type { AutoconfigResult, BotColor, BotModelGroup, CliBackendStatus, ConfiguredModel, ConnectionQuota, LoginState, ModelConnection, ModelInput, ModelResetPlan, ProviderOption } from "../contract/models";
 import type { Secret, SecretCategory, SecretFieldInput, SecretUse } from "../contract/secrets";
 import type {
   Connector, ConnectorAuthKind, ConnectorOAuthState, ConnectorPreset, ConnectorProvider, ConnectorUse,
@@ -314,6 +314,8 @@ export const api = {
   modelResetPlan: (id: string) => request<ModelResetPlan>(`/model-connections/${id}/reset`),
   resetModelConnection: (id: string) => request<ModelConnection>(`/model-connections/${id}/reset`, { method: "POST" }),
   providerModels: (name: string) => request<{ models: ConfiguredModel[] }>(`/model-providers/${encodeURIComponent(name)}/models`),
+  cliProviderStatus: (name: string) => request<CliBackendStatus>(`/model-providers/${encodeURIComponent(name)}/cli-status`),
+  cliConnectionStatus: (id: string) => request<CliBackendStatus>(`/model-connections/${id}/cli-status`),
   modelProviders: () => request<{ providers: ProviderOption[] }>("/model-providers"),
   autoconfigModel: (input: { modelId: string; api: string; choice?: { provider: string; modelId: string } }) => request<AutoconfigResult>("/model-autoconfig", { method: "POST", body: body(input) }),
   discoverModels: (input: { connectionId?: string; baseUrl: string; api: string; apiKey?: string }) => request<{ models: ConfiguredModel[] }>("/model-discovery", { method: "POST", body: body(input) }),

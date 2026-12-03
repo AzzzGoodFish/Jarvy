@@ -7,10 +7,16 @@ import { Button } from "./components/ui/button";
 import { t } from "./i18n";
 import { errorText } from "./errors";
 
-/** Providers and connections are listed in three groups, by how they connect. */
-export const GROUPS = [{ id: "custom", label: "group.custom" }, { id: "subscription", label: "group.subscription" }, { id: "api_key", label: "group.apiKey" }] as const;
+/** Providers and connections are listed in four groups, by how they connect. */
+export const GROUPS = [
+  { id: "custom", label: "group.custom" },
+  { id: "subscription", label: "group.subscription" },
+  { id: "cli", label: "group.cli" },
+  { id: "api_key", label: "group.apiKey" },
+] as const;
 export type Group = typeof GROUPS[number]["id"];
-export const groupOf = (item: { authType: "oauth" | "api_key" | "cli"; custom: boolean }): Group => item.custom ? "custom" : item.authType === "api_key" ? "api_key" : "subscription";
+export const groupOf = (item: { authType: "oauth" | "api_key" | "cli"; custom: boolean }): Group =>
+  item.custom ? "custom" : item.authType === "oauth" ? "subscription" : item.authType === "cli" ? "cli" : "api_key";
 export type ProviderPreset = Omit<ProviderOption, "group">;
 export const CUSTOM: ProviderPreset = { id: "custom", name: "OpenAI / Anthropic compatible", authType: "api_key", api: "openai-completions", modelCount: 0 };
 export function ProviderPicker({ onBack, onSelect }: { onBack: () => void; onSelect: (preset: ProviderPreset) => void }) {
@@ -35,7 +41,10 @@ export function ProviderPicker({ onBack, onSelect }: { onBack: () => void; onSel
       <h3 className="jv-section-title">{t(label)}</h3>
       <div className="jv-list">{visible.filter(item => group(item) === id).map(item => <button className="jv-list-row" type="button" key={`${item.id}:${item.authType}`} onClick={() => onSelect(item)}>
         <ProviderMark name={item.id === "custom" ? "+" : item.name} provider={item.id}/>
-        <span className="jv-row-text"><strong>{item.name}</strong>{item.id !== "custom" && item.authType !== "oauth" && <span>{t("picker.keyHint", { count: item.modelCount })}</span>}</span>
+        <span className="jv-row-text"><strong>{item.name}</strong>
+          {item.authType === "cli" && <span>{t("picker.cliHint")}</span>}
+          {item.id !== "custom" && item.authType === "api_key" && <span>{t("picker.keyHint", { count: item.modelCount })}</span>}
+        </span>
         <ChevronRightIcon className="jv-row-chevron"/>
       </button>)}</div>
     </section>)}

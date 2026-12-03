@@ -10,6 +10,7 @@ export function ProviderMark({ name, provider }: { name: string; provider?: stri
     : <span className="jv-provider-mark" aria-hidden="true">{[...name.trim()][0]?.toUpperCase() ?? "?"}</span>;
 }
 export function connectionStatus(connection: Pick<ModelConnection, "configured" | "authType">) {
+  if (connection.authType === "cli") return { ok: true, label: t("status.cliReady") };
   const oauth = connection.authType === "oauth";
   return connection.configured ? { ok: true, label: t(oauth ? "status.signedIn" : "status.configured") } : { ok: false, label: t(oauth ? "status.signedOut" : "status.notConfigured") };
 }

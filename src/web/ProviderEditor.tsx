@@ -4,6 +4,7 @@ import { api } from "./api";
 import { type ConfiguredModel, type ModelConnection, type ModelResetPlan } from "../contract/models";
 import type { ProviderPreset } from "./ProviderPicker";
 import { CredentialLogin } from "./CredentialLogin";
+import { CliStatusPanel } from "./CliStatusPanel";
 import { QuotaSection, hasQuota } from "./ConnectionQuota";
 import { ModelCard, ProtocolSelect, emptyModel, type ModelDraft } from "./ModelCard";
 import { applyAutoconfig, requestAutoconfig } from "./ModelAutoconfig";
@@ -22,6 +23,7 @@ export function ProviderEditor({ connection, preset, defaultName, saved = false,
 }) {
   const custom = connection ? connection.kind === "custom" : preset?.id === "custom";
   const authType = connection?.authType ?? preset!.authType;
+  const isCli = authType === "cli";
   const [name, setName] = useState(connection ? custom ? connection.providerName : connection.displayName : custom ? "" : defaultName);
   const [url, setUrl] = useState(connection?.baseUrl ?? "");
   const [protocol, setProtocol] = useState(connection?.api ?? preset!.api);
@@ -30,6 +32,7 @@ export function ProviderEditor({ connection, preset, defaultName, saved = false,
   const [removed, setRemoved] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const { busy, error, setError, run } = useAction(), [fetching, setFetching] = useState(false);
+  const [catalogTick, setCatalogTick] = useState(0);
   const [notice, setNotice] = useState(saved ? t("editor.saved") : "");
   const [resetPlan, setResetPlan] = useState<ModelResetPlan | null>(null);
   const id = useRef(connection?.id);
@@ -49,7 +52,7 @@ export function ProviderEditor({ connection, preset, defaultName, saved = false,
       merge(result.models);
     }).catch(reason => { if (alive) setError(errorText(reason, "editor.fetchFailed")); }).finally(() => { if (alive) setFetching(false); });
     return () => { alive = false; };
-  }, [connection?.id, connection?.configured, preset?.id, custom]);
+  }, [connection?.id, connection?.configured, preset?.id, custom, catalogTick]);
   async function discover() {
     setFetching(true); setError(""); setNotice("");
     try {
@@ -127,7 +130,7 @@ export function ProviderEditor({ connection, preset, defaultName, saved = false,
   return <form className="jv-editor" onChange={() => setNotice("")} onSubmit={event => void save(event)}>
     <header className="jv-editor-header"><Button type="button" variant="ghost" size="icon-sm" className="jv-back" disabled={busy} onClick={onBack} aria-label={t("editor.back")}><ArrowLeftIcon/></Button>
       <ProviderMark name={title} provider={connection ? connection.kind === "builtin" ? connection.providerName : undefined : preset?.id}/>
-      <div className="jv-row-text"><strong>{title}</strong><span>{custom ? "OpenAI / Anthropic compatible" : t(authType === "oauth" ? "group.subscription" : "group.apiKey")}</span></div>
+      <div className="jv-row-text"><strong>{title}</strong><span>{custom ? "OpenAI / Anthropic compatible" : t(authType === "oauth" ? "group.subscription" : authType === "cli" ? "group.cli" : "group.apiKey")}</span></div>
       {status && <span className="jv-status" data-ok={status.ok || undefined}>{status.label}</span>}
       {connection && <Button type="button" variant="ghost" size="icon-sm" className="jv-danger-icon" disabled={busy} onClick={() => void remove()} aria-label={t("editor.delete")}><Trash2Icon/></Button>}
     </header>
@@ -143,11 +146,15 @@ export function ProviderEditor({ connection, preset, defaultName, saved = false,
             <label className="jv-field"><span>{t("editor.key")}</span><Input type="password" autoComplete="new-password" aria-label={t("editor.key")} placeholder={t(connection?.configured ? "editor.keySaved" : "editor.keyPlaceholder")} value={key} onChange={event => setKey(event.target.value)}/></label>
           </> : <>
             <label className="jv-field"><span>{t("editor.name")}</span><Input required maxLength={100} aria-label={t("editor.name")} value={name} onChange={event => setName(event.target.value)}/></label>
-            <CredentialLogin connection={connection} providerName={connection?.providerName ?? preset!.id} authType={authType} ensureConnection={ensureConnection} onChanged={onChanged}/>
-            <details className="jv-advanced"><summary><ChevronDownIcon/>{t("editor.settings")}</summary><div className="jv-advanced-fields">
-              <label className="jv-field"><span>{t("editor.url")}</span><Input className="jv-mono" value={url} placeholder={t("editor.defaultUrl")} onChange={event => setUrl(event.target.value)}/></label>
-              <div className="jv-field"><span>API Protocol</span><ProtocolSelect value={protocol} onChange={setProtocol}/></div>
-            </div></details>
+            {isCli
+              ? <CliStatusPanel connection={connection} providerName={connection?.providerName ?? preset!.id} onRefreshCatalog={() => { setError(""); setCatalogTick(value => value + 1); }}/>
+              : <>
+                <CredentialLogin connection={connection} providerName={connection?.providerName ?? preset!.id} authType={authType} ensureConnection={ensureConnection} onChanged={onChanged}/>
+                <details className="jv-advanced"><summary><ChevronDownIcon/>{t("editor.settings")}</summary><div className="jv-advanced-fields">
+                  <label className="jv-field"><span>{t("editor.url")}</span><Input className="jv-mono" value={url} placeholder={t("editor.defaultUrl")} onChange={event => setUrl(event.target.value)}/></label>
+                  <div className="jv-field"><span>API Protocol</span><ProtocolSelect value={protocol} onChange={setProtocol}/></div>
+                </div></details>
+              </>}
           </>}
         </div>
       </section>
@@ -156,7 +163,7 @@ export function ProviderEditor({ connection, preset, defaultName, saved = false,
         <div className="jv-section-head"><h3 className="jv-section-title">{t("settings.models")} <span>{t("editor.selected", { selected, total: drafts.length })}</span></h3>
           <div className="jv-section-actions">
             {custom && <Button type="button" variant="ghost" size="sm" disabled={busy || fetching || !url.trim() || !(key.trim() || connection?.configured)} onClick={() => void discover()}><DownloadIcon/>{t(fetching ? "editor.fetching" : "editor.fetch")}</Button>}
-            {selected > 0 && <Button type="button" variant="ghost" size="sm" disabled={busy || pending} onClick={() => void autoconfigure(drafts.filter(item => item.selected).map(item => item.key))}><SparklesIcon/>{t("editor.autoSelected")}</Button>}
+            {!isCli && selected > 0 && <Button type="button" variant="ghost" size="sm" disabled={busy || pending} onClick={() => void autoconfigure(drafts.filter(item => item.selected).map(item => item.key))}><SparklesIcon/>{t("editor.autoSelected")}</Button>}
             <Button type="button" variant="ghost" size="sm" onClick={() => setDrafts([...drafts, draftModel(emptyModel(), true)])}><PlusIcon/>{t("editor.addManually")}</Button>
             {connection && !custom && <Button type="button" variant="ghost" size="sm" disabled={busy || fetching || !!resetPlan} onClick={() => void askReset()}><RotateCcwIcon/>{t("editor.reset")}</Button>}
           </div>
@@ -166,7 +173,7 @@ export function ProviderEditor({ connection, preset, defaultName, saved = false,
           <Button type="button" variant="ghost" size="sm" onClick={() => setDrafts(current => current.map(item => visible.includes(item) ? { ...item, selected: true } : item))}>{t("editor.selectVisible")}</Button></div>}
         {fetching && !custom && <p role="status" className="jv-hint">{t("editor.loadingCatalog")}</p>}
         <div className="jv-model-cards">{visible.map(item => <ModelCard key={item.key} draft={item} protocol={protocol} onAutoconfig={choice => void autoconfigure([item.key], choice)} onChange={updated => setDrafts(current => current.map(row => row.key === item.key ? updated : row))} onRemove={() => { if (item.originalId) setRemoved(current => [...current, item.originalId!]); setDrafts(current => current.filter(row => row.key !== item.key)); }}/>)}</div>
-        {!fetching && !drafts.length && <div className="jv-empty"><strong>{t("editor.empty")}</strong><span>{t(custom ? "editor.emptyCustom" : "editor.emptyBuiltin")}</span></div>}
+        {!fetching && !drafts.length && <div className="jv-empty"><strong>{t("editor.empty")}</strong><span>{t(custom ? "editor.emptyCustom" : isCli ? "editor.emptyCli" : "editor.emptyBuiltin")}</span></div>}
       </section>
     </div>
     <footer className="jv-editor-footer"><div aria-live="polite">{error ? <p role="alert">{error}</p> : notice ? <p role="status">{notice}</p> : null}</div>

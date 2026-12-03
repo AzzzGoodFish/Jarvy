@@ -17,6 +17,7 @@ export const settings: Part<typeof en> = {
 
   "group.custom": "自定义 API",
   "group.subscription": "订阅服务",
+  "group.cli": "CLI 后端",
   "group.apiKey": "API Key",
 
   "models.add": "添加 Provider",
@@ -28,6 +29,7 @@ export const settings: Part<typeof en> = {
   "picker.search": "搜索 Provider",
   "picker.searchPlaceholder": "搜索 Provider…",
   "picker.keyHint": { one: "API Key · {count} 个模型", other: "API Key · {count} 个模型" },
+  "picker.cliHint": "官方本机 CLI · 平台托管工具",
   "picker.loading": "正在加载 Provider…",
   "picker.retry": "重试",
   "picker.noMatch": "没有匹配的 Provider",
@@ -60,6 +62,7 @@ export const settings: Part<typeof en> = {
   "editor.empty": "还没有模型",
   "editor.emptyCustom": "获取模型列表，或手动添加模型。",
   "editor.emptyBuiltin": "可以手动添加模型。",
+  "editor.emptyCli": "请先在服务端安装并登录对应 CLI，然后点击重新检测以拉取可用模型。",
   "editor.autoSummary": "{parts}；保存后生效",
   "editor.autoMatched": { one: "已配置 {count} 个", other: "已配置 {count} 个" },
   "editor.autoChoose": { one: "{count} 个需选择来源", other: "{count} 个需选择来源" },
@@ -166,6 +169,17 @@ export const settings: Part<typeof en> = {
   "auth.signOut": "退出登录",
   "auth.statusFailed": "无法获取登录状态",
   "auth.refresh": "刷新状态",
+
+  "cli.title": "服务端 CLI",
+  "cli.checking": "检测中…",
+  "cli.recheck": "重新检测",
+  "cli.readyVersion": "已就绪 · v{version}",
+  "cli.loginRequired": "尚未登录",
+  "cli.notInstalled": "未安装",
+  "cli.readyNote": "在 Jarvy 服务端通过官方 `{binary}` CLI 执行推理，所有工具由 Jarvy 本地 MCP 桥接托管，空闲后自动回收内存。",
+  "cli.installHint": "请先在 Jarvy 服务端安装 `{binary}` 并确保位于 PATH 中，完成后点击重新检测。",
+  "cli.loginHint": "请在 Jarvy 服务端执行以下命令完成登录：",
+  "cli.probeFailed": "检测 CLI 状态失败",
 
   "picker.loadFailed": "无法加载 Provider 列表",
 

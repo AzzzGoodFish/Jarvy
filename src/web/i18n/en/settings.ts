@@ -14,6 +14,7 @@ export const settings = {
 
   "group.custom": "Custom API",
   "group.subscription": "Subscription",
+  "group.cli": "CLI backends",
   "group.apiKey": "API key",
 
   "models.add": "Add a provider",
@@ -25,6 +26,7 @@ export const settings = {
   "picker.search": "Search providers",
   "picker.searchPlaceholder": "Search providers…",
   "picker.keyHint": { one: "API key · {count} model", other: "API key · {count} models" },
+  "picker.cliHint": "Official host CLI · Jarvy-managed tools",
   "picker.loading": "Loading providers…",
   "picker.retry": "Try again",
   "picker.noMatch": "No provider matches",
@@ -57,6 +59,7 @@ export const settings = {
   "editor.empty": "No models yet",
   "editor.emptyCustom": "Get the model list, or add a model by hand.",
   "editor.emptyBuiltin": "You can add a model by hand.",
+  "editor.emptyCli": "Install and sign in to the CLI on the server, then refresh to load its models.",
   "editor.autoSummary": "{parts}; saved with the form",
   "editor.autoMatched": { one: "{count} configured", other: "{count} configured" },
   "editor.autoChoose": { one: "{count} needs a source", other: "{count} need a source" },
@@ -163,6 +166,17 @@ export const settings = {
   "auth.signOut": "Sign out",
   "auth.statusFailed": "Couldn't get the sign-in status",
   "auth.refresh": "Refresh the state",
+
+  "cli.title": "Host CLI",
+  "cli.checking": "Checking…",
+  "cli.recheck": "Check again",
+  "cli.readyVersion": "Ready · v{version}",
+  "cli.loginRequired": "Sign-in required",
+  "cli.notInstalled": "Not installed",
+  "cli.readyNote": "Runs the official `{binary}` CLI on the Jarvy server with all tools routed through Jarvy's loopback MCP bridge and automatic idle memory eviction.",
+  "cli.installHint": "Install the `{binary}` CLI on the Jarvy server and make sure it is in PATH, then check again.",
+  "cli.loginHint": "Sign in on the Jarvy server with:",
+  "cli.probeFailed": "Couldn't check CLI status",
 
   "picker.loadFailed": "Couldn't load the providers",
 
