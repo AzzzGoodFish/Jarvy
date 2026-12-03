@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { TriangleAlertIcon } from "lucide-react";
 import { api } from "./api";
 import { type ModelConnection, type LoginState } from "../contract/models";
 import { Badge } from "./components/ui/badge";
@@ -80,8 +79,6 @@ export function CredentialLogin({ connection, providerName, authType, ensureConn
       {event?.type === "info" && <p className="text-sm">{event.message}</p>}
       <Button type="button" variant="ghost" disabled={busy} onClick={() => void act(() => api.authCancel(connectionId!))}>{t("auth.cancel")}</Button>
     </div> : <>
-    {/* Signing in to Antigravity from another app risks the account (A91): said where it is signed in. */}
-    {providerName === "antigravity" && <p className="jv-auth-risk" role="note"><TriangleAlertIcon aria-hidden="true"/>{t("auth.antigravityRisk")}</p>}
     <div className="flex flex-wrap gap-2">
       {codex ? <>
         <Button type="button" variant="outline" disabled={busy} onClick={() => start("browser")}>{t("auth.browser")}</Button>

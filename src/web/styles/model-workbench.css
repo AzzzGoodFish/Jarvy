@@ -206,8 +206,6 @@ a.jv-list-row:focus-visible { outline: 2px solid var(--jv-focus); outline-offset
 .jv-auth-input > [data-slot="button"] { justify-self: start; }
 .jv-auth-flow p { font-size: var(--ui-text-base); }
 .jv-auth-input .jv-auth-note { font-size: var(--ui-text-md); color: var(--jv-muted); }
-.jv-auth-risk { display: flex; align-items: flex-start; gap: var(--ui-space-6); font-size: var(--ui-text-md); line-height: 1.5; color: var(--ui-text-warning); }
-.jv-auth-risk svg { flex: none; width: 14px; height: 14px; margin-top: var(--ui-space-2); }
 .jv-auth-flow code { display: inline-block; padding: var(--ui-space-4) var(--ui-space-8); margin-left: var(--ui-space-4); border: 1px solid var(--jv-line); border-radius: var(--ui-radius-sm); background: var(--jv-field); }
 
 /* Menus rendered in portals */

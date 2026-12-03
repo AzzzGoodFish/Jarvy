@@ -1,32 +1,5 @@
 import type { QuotaWindow } from "../../../../contract/models.js";
-import { fetchModels } from "../antigravity/client.js";
-import { apiKey, parseApiKey } from "../antigravity/oauth.js";
 import { clamp, getJson, num, record, span, time, type Json, type QuotaCheck, type QuotaReading } from "./read.js";
-
-/** Antigravity: each model of the account's list carries its pool's remaining share and reset time (A91). Models of a
- * family share a pool, so they are shown by family, each at its lowest. */
-export const antigravity: QuotaCheck = async (credential, signal) => {
-  const { token, projectId } = parseApiKey(apiKey(credential));
-  const { models } = await fetchModels(token, projectId, signal);
-  const pools = new Map<string, QuotaWindow>();
-  for (const [id, info] of Object.entries(models)) {
-    const quota = record(info.quotaInfo), name = family(id);
-    if (!quota || !name) continue;
-    // An exhausted pool leaves the share out.
-    const window: QuotaWindow = { kind: "pool", name, remaining: clamp(num(quota.remainingFraction) ?? 0), resetsAt: time(quota.resetTime) };
-    const kept = pools.get(name);
-    if (!kept || window.remaining < kept.remaining) pools.set(name, window);
-  }
-  return { windows: [...pools.values()].sort((a, b) => ORDER.indexOf(a.name!) - ORDER.indexOf(b.name!)) };
-};
-const ORDER = ["Gemini Flash", "Gemini Pro", "Gemini", "Claude", "GPT-OSS"];
-function family(id: string): string | undefined {
-  const lower = id.toLowerCase();
-  if (lower.startsWith("gemini")) return lower.includes("flash") ? "Gemini Flash" : lower.includes("pro") ? "Gemini Pro" : "Gemini";
-  if (lower.startsWith("claude")) return "Claude";
-  if (lower.startsWith("gpt-oss")) return "GPT-OSS";
-  return undefined;
-}
 
 /** Kimi Code: the 5-hour, weekly and monthly limits in `usages`, as the Kimi Code CLI reads them; then any window only
  * the older fields have (`limits`, and the weekly `usage`), as Kimi CLI reads those. */
