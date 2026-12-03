@@ -2,6 +2,31 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.24.0 — 2026-12-03
+
+The database upgrades to v39 (extending `provider_connections.auth_type` to allow `'cli'`). Upgrading from 0.23.x is automatic; a server restart ends open terminal sessions.
+
+### Added
+
+- **Generic CLI agent backend & official Antigravity CLI (`agy`) driver.** Introduces a new `cli` provider type (`authType: "cli"`) with pluggable `CliDriver` / `CliSession` execution alongside Pi Agent SDK, starting with Antigravity CLI (`antigravity-cli`):
+  - Discovers available models dynamically via `agy models` and subscription quota windows (5-hour and weekly limits) via `agy -p /usage`.
+  - Runs the official `agy` binary headless on the Jarvy server using an isolated Bot-private `.agents/agents/jarvy-bot.md` definition (`tools: []`), session-only `--settings` hard-denying all host tools (`command(*)`, `read_file(*)`, `write_file(*)`, `read_url(*)`, `execute_url(*)`, `download_url(*)`) while allowing only `mcp(jarvy/*)`, and bidirectional `stream-json`.
+  - Built-in memory governance for 2 GB servers: lazy subprocess spawn (idle Bots consume 0 MB CLI RAM), warm process reuse across active turns, Go GC tuning (`GOGC=20`, `GOMEMLIMIT=96MiB`, configurable via `JARVY_CLI_GOGC` / `JARVY_CLI_GOMEMLIMIT`), and automatic idle eviction (`JARVY_CLI_IDLE_MS`, default 5 min) with persisted `conversationId` for seamless `--conversation` resume across evictions and restarts.
+- **Loopback Streamable HTTP `JarvyMcpBridge`.** Lazily binds `127.0.0.1:0` with `Host` header DNS-rebinding protection, 256-bit constant-time per-session tokens (capability URL + `Authorization: Bearer`), per-turn execution gates (`beginTurn`/`endTurn`) with abort propagation, full secret argument/output masking, and image attachment forwarding — routing `chat`, `bash`, `bash_job`, `read`, `write`, and `edit` through Jarvy's managed environments anywhere.
+- **Settings UI for CLI backends.** Adds a dedicated **CLI backends** group under **Settings → Models**, Antigravity branding, a live Host CLI status probe panel (`GET /api/model-providers/:provider/cli-status` and `GET /api/model-connections/:id/cli-status`) with sign-in instructions (`agy login`) and one-click refresh, and native subscription quota bars.
+
+### Changed
+
+- **Engine-neutral `BotSession` contract & workspace tools.** Extracts `BotSession`, `SessionCapabilities` (`backendKind`, `nativeCompaction`, `supportsSteer`), and `PromptLog` into `src/server/shared/`, decouples the 5 workspace tools (`bash`, `bash_job`, `read`, `write`, `edit`) into `src/server/infra/tools/` with zero `@earendil-works/*` imports, and upgrades `AgentRuntime` for cross-backend model switching, native compaction handling, and non-steering turn queuing.
+
+### Removed
+
+- **Retired direct Antigravity OAuth provider.** Removes the legacy direct Antigravity OAuth integration in favor of the compliant official Antigravity CLI backend.
+
+### Fixed
+
+- **Atomic server bundle writes.** `scripts/bundle-server.mjs` now writes via temporary files and atomic `renameSync`, eliminating transient `dist/server/cli.js` missing-file races during parallel test runs.
+
 ## 0.23.1 — 2026-12-01
 
 The database stays at v38 when upgrading from 0.23.0. A server restart ends open terminal sessions.
