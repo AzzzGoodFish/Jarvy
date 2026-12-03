@@ -21,8 +21,16 @@ You have platform-wide read access to act on the owner's behalf:
  * English for every Bot; the Communication section keeps replies in the language of the people they talk to.
  * Description and persona stay in the owner's words, omitted when empty and deduplicated when identical.
  * A session keeps the prompt it started with and is told how changed parts differ (A56). */
-export function botPromptParts(setup: RuntimeSetup, skills: readonly Skill[] = []): PromptPart[] {
+export function botPromptParts(
+  setup: RuntimeSetup,
+  skills: readonly Skill[] = [],
+  options: { codemode?: boolean } = {},
+): PromptPart[] {
   const bot = setup.identity();
+  const hasCodemode = options.codemode !== false;
+  const gatewayLine = hasCodemode
+    ? "- **`chat` gateway & `codemode`**: Discover platform tools with `chat` (`list` / `describe` / `call`). List tools support filtering, pagination (`limit`/`offset`), and `to_file=true` to write large results to `temp/`. When a task needs chained tool calls, filtering, or batch data processing, you can use `codemode` to run them in a single script (script output is not sent to chat — still call `chat` to message people)."
+    : "- **`chat` gateway**: Discover platform tools with `chat` (`list` / `describe` / `call`). List tools support filtering, pagination (`limit`/`offset`), and `to_file=true` to write large results to `temp/` for inspection with `read`.";
   return [
     { name: "Identity", text: identitySection(bot.name, bot.description, bot.persona) },
     { name: "Role", text: bot.agent ? AGENT_ROLE : "" },
@@ -40,7 +48,7 @@ export function botPromptParts(setup: RuntimeSetup, skills: readonly Skill[] = [
     { name: "Workspace", text: workspaceSection(setup) },
     { name: "Capabilities", text: `
 ## Capabilities
-- **\`chat\` gateway & \`codemode\`**: Discover platform tools with \`chat\` (\`list\` / \`describe\` / \`call\`). When a task needs chained tool calls, filtering, or batch data processing, you can use \`codemode\` to run them in a single script (script output is not sent to chat — still call \`chat\` to message people).
+${gatewayLine}
 - **History & Context**: Your History stores your full thinking and tool steps, and every message you send carries its History ID. To recall past work, find your message with \`messages.search\` (\`mine=true\`) and read surrounding turns with \`history.read\` (summaries first). When context grows large (marked by \`<context>\`), call \`context.handoff\` at a clean boundary to carry active state into a fresh stage.
 - **Connectors**: External services (e.g. GitHub, Gmail, Linear, remote MCPs) live under \`connectors.*\` in \`chat\`. Inspect schemas with \`connectors.describe\` before calling; prefer \`connectors.batch\` for bulk changes on one connector so the owner confirms once; request ungranted connectors with \`connectors.request\` (you can bundle multiple on one card), or point the owner to Settings → Connectors if disconnected.
 - **Scheduled tasks**: Schedule one-off or recurring work for yourself with \`tasks.*\` in \`chat\`; due tasks arrive as \`<task>\`.

@@ -1,4 +1,6 @@
-import { posix } from "node:path";
+import { existsSync } from "node:fs";
+import { readFile as readLocalFile, stat as statLocalFile } from "node:fs/promises";
+import { posix, resolve as resolvePath, sep } from "node:path";
 import { Type } from "typebox";
 import { IMAGE_SNIFF_BYTES, imageKind } from "./image-kind.js";
 import type { WorkspaceCallContext, WorkspaceTool } from "./workspace-types.js";
@@ -6,6 +8,15 @@ import type { WorkspaceCallContext, WorkspaceTool } from "./workspace-types.js";
 const DEFAULT_MAX_LINES = 2000;
 const DEFAULT_MAX_BYTES = 50 * 1024;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+export interface FileToolsOptions {
+  /** Override max UTF-8 bytes returned inline by `read` (defaults to 50 KB). */
+  maxInlineBytes?: number;
+  /** Control-plane `<botWorkspace>/temp` directory for zero-cold-boot `temp/` reads when the Bot's sandbox is stopped. */
+  localTempDir?: string;
+  /** Returns true when the Bot's own computer sandbox is currently running. */
+  isOwnSandboxRunning?: () => boolean;
+}
 
 const readSchema = Type.Object({
   path: Type.String({ description: "Path to the file to read (relative or absolute)" }),
@@ -77,26 +88,38 @@ interface HeadTruncation {
   firstLineExceedsLimit: boolean;
 }
 
-function truncateHead(lines: readonly string[]): HeadTruncation {
+function truncateHead(lines: readonly string[], maxBytes: number): HeadTruncation {
   const kept: string[] = [];
   let bytes = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const lineBytes = Buffer.byteLength(line, "utf-8");
     const added = lineBytes + (kept.length > 0 ? 1 : 0);
-    if (i === 0 && lineBytes > DEFAULT_MAX_BYTES) {
+    if (i === 0 && lineBytes > maxBytes) {
       return { content: "", truncated: true, truncatedBy: "bytes", outputLines: 0, firstLineExceedsLimit: true };
     }
     if (kept.length >= DEFAULT_MAX_LINES) {
       return { content: kept.join("\n"), truncated: true, truncatedBy: "lines", outputLines: kept.length, firstLineExceedsLimit: false };
     }
-    if (bytes + added > DEFAULT_MAX_BYTES) {
+    if (bytes + added > maxBytes) {
       return { content: kept.join("\n"), truncated: true, truncatedBy: "bytes", outputLines: kept.length, firstLineExceedsLimit: false };
     }
     kept.push(line);
     bytes += added;
   }
   return { content: kept.join("\n"), truncated: false, truncatedBy: null, outputLines: kept.length, firstLineExceedsLimit: false };
+}
+
+/** Resolves `<envCwd>/temp/<rel>` safely inside `localTempDir`, returning null for any path outside `temp/`. */
+function resolveLocalTempFallback(localTempDir: string | undefined, envCwd: string, absolutePath: string): string | null {
+  if (!localTempDir) return null;
+  const prefix = `${posix.resolve(envCwd, "temp")}/`;
+  if (!absolutePath.startsWith(prefix)) return null;
+  const rel = absolutePath.slice(prefix.length);
+  if (!rel || rel.split("/").some(part => !part || part === "." || part === "..")) return null;
+  const root = resolvePath(localTempDir);
+  const target = resolvePath(root, rel);
+  return target.startsWith(`${root}${sep}`) ? target : null;
 }
 
 function isSingleEditInput(value: unknown): value is { oldText: string; newText: string } {
@@ -190,10 +213,11 @@ function applyEdits(rawContent: string, edits: readonly TextEdit[], displayPath:
 }
 
 /** Engine-neutral `read`, `write`, and `edit` tools operating on Jarvy's `WorkEnvironment` (A50). */
-export function fileTools(current: () => WorkspaceCallContext): WorkspaceTool[] {
+export function fileTools(current: () => WorkspaceCallContext, options: FileToolsOptions = {}): WorkspaceTool[] {
+  const maxBytes = Math.max(1024, options.maxInlineBytes ?? DEFAULT_MAX_BYTES);
   const read: WorkspaceTool = {
     name: "read",
-    description: `Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.`,
+    description: `Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to ${DEFAULT_MAX_LINES} lines or ${formatSize(maxBytes)} (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.`,
     promptSnippet: "Read file contents",
     promptGuidelines: ["Use read to examine files instead of cat or sed."],
     parameters: readSchema,
@@ -202,20 +226,34 @@ export function fileTools(current: () => WorkspaceCallContext): WorkspaceTool[] 
       checkAborted(context.signal);
       const { path, offset, limit } = rawParams as { path: string; offset?: number; limit?: number };
       const { env } = current();
-      const absolutePath = resolveEnvPath(path, context.cwd || env.cwd);
-      if (!await env.exists(absolutePath)) {
-        throw Object.assign(new Error(`ENOENT: no such file or directory, access '${absolutePath}'`), { code: "ENOENT" });
+      const baseCwd = context.cwd || env.cwd;
+      const absolutePath = resolveEnvPath(path, baseCwd);
+      const localFallback = env.kind === "computer" && !env.local
+        ? resolveLocalTempFallback(options.localTempDir, baseCwd, absolutePath)
+        : null;
+      let useLocalTemp = Boolean(localFallback && options.isOwnSandboxRunning && !options.isOwnSandboxRunning() && existsSync(localFallback));
+      if (!useLocalTemp && !await env.exists(absolutePath)) {
+        if (localFallback && existsSync(localFallback)) {
+          useLocalTemp = true;
+        } else {
+          throw Object.assign(new Error(`ENOENT: no such file or directory, access '${absolutePath}'`), { code: "ENOENT" });
+        }
       }
       checkAborted(context.signal);
-      const mimeType = imageKind(await env.head(absolutePath, IMAGE_SNIFF_BYTES));
+      const headBytes = useLocalTemp
+        ? (await readLocalFile(localFallback!)).subarray(0, IMAGE_SNIFF_BYTES)
+        : await env.head(absolutePath, IMAGE_SNIFF_BYTES);
+      const mimeType = imageKind(headBytes);
       checkAborted(context.signal);
       if (mimeType) {
-        const size = await env.fileSize(absolutePath);
+        const size = useLocalTemp
+          ? (await statLocalFile(localFallback!)).size
+          : await env.fileSize(absolutePath);
         if (size !== null && size > MAX_IMAGE_BYTES) {
           const note = `Read image file [${mimeType}]\nImage is ${formatSize(size)}, which exceeds the ${formatSize(MAX_IMAGE_BYTES)} read limit. Resize or inspect a smaller copy.`;
           return { text: note, structuredContent: note };
         }
-        const buffer = await env.readFile(absolutePath);
+        const buffer = useLocalTemp ? await readLocalFile(localFallback!) : await env.readFile(absolutePath);
         checkAborted(context.signal);
         if (buffer.length > MAX_IMAGE_BYTES) {
           const note = `Read image file [${mimeType}]\nImage is ${formatSize(buffer.length)}, which exceeds the ${formatSize(MAX_IMAGE_BYTES)} read limit. Resize or inspect a smaller copy.`;
@@ -229,7 +267,7 @@ export function fileTools(current: () => WorkspaceCallContext): WorkspaceTool[] 
           structuredContent: { type: "image", data, mimeType, note },
         };
       }
-      const buffer = await env.readFile(absolutePath);
+      const buffer = useLocalTemp ? await readLocalFile(localFallback!) : await env.readFile(absolutePath);
       checkAborted(context.signal);
       const allLines = buffer.toString("utf-8").split("\n");
       const totalFileLines = allLines.length;
@@ -240,21 +278,21 @@ export function fileTools(current: () => WorkspaceCallContext): WorkspaceTool[] 
       }
       const endLine = limit === undefined ? totalFileLines : Math.min(startLine + Math.max(0, Math.floor(limit)), totalFileLines);
       const selected = allLines.slice(startLine, endLine);
-      const truncation = truncateHead(selected);
+      const truncation = truncateHead(selected, maxBytes);
       const userLimitedLines = limit === undefined ? undefined : endLine - startLine;
 
       let outputText: string;
       let details: unknown;
       if (truncation.firstLineExceedsLimit) {
         const firstLineSize = formatSize(Buffer.byteLength(selected[0] ?? "", "utf-8"));
-        outputText = `[Line ${startLineDisplay} is ${firstLineSize}, exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. Use bash: sed -n '${startLineDisplay}p' ${path} | head -c ${DEFAULT_MAX_BYTES}]`;
+        outputText = `[Line ${startLineDisplay} is ${firstLineSize}, exceeds ${formatSize(maxBytes)} limit. Use bash: sed -n '${startLineDisplay}p' ${path} | head -c ${maxBytes}]`;
         details = { truncation };
       } else if (truncation.truncated) {
         const endLineDisplay = startLineDisplay + truncation.outputLines - 1;
         const nextOffset = endLineDisplay + 1;
         outputText = truncation.content + (truncation.truncatedBy === "lines"
           ? `\n\n[Showing lines ${startLineDisplay}-${endLineDisplay} of ${totalFileLines}. Use offset=${nextOffset} to continue.]`
-          : `\n\n[Showing lines ${startLineDisplay}-${endLineDisplay} of ${totalFileLines} (${formatSize(DEFAULT_MAX_BYTES)} limit). Use offset=${nextOffset} to continue.]`);
+          : `\n\n[Showing lines ${startLineDisplay}-${endLineDisplay} of ${totalFileLines} (${formatSize(maxBytes)} limit). Use offset=${nextOffset} to continue.]`);
         details = { truncation };
       } else if (userLimitedLines !== undefined && startLine + userLimitedLines < totalFileLines) {
         const remaining = totalFileLines - (startLine + userLimitedLines);

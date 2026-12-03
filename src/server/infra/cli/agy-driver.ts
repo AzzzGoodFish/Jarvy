@@ -265,10 +265,29 @@ export function parseAgyOutputLine(line: string): CliStreamEvent[] {
   return [];
 }
 
-/** Renders the isolated `.agents/agents/jarvy-bot.md` definition with built-in tools stripped (`tools: []`)
- * and Jarvy's loopback MCP bridge attached. */
-export function buildAgyAgentMarkdown(mcpUrl: string, systemPrompt: string): string {
+const DEFAULT_EAGER_TOOLS = ["chat", "bash", "bash_job", "read", "write", "edit"];
+
+/** Renders workspace-scoped `.agents/mcp_config.json` attaching Jarvy's loopback MCP bridge with every tool marked
+ * `eager: true` so `agy` registers native schemas upfront instead of pointing the sandboxed Bot at host schema files. */
+export function buildAgyMcpConfig(mcpUrl: string, toolNames: readonly string[] = DEFAULT_EAGER_TOOLS): string {
   const safeUrl = mcpUrl.replace(/[\r\n]/g, "");
+  const names = toolNames.length ? toolNames : DEFAULT_EAGER_TOOLS;
+  const tools: Record<string, { eager: boolean }> = {};
+  for (const name of names) tools[name] = { eager: true };
+  return `${JSON.stringify({
+    mcpServers: {
+      jarvy: {
+        serverUrl: safeUrl,
+        timeoutSeconds: 600,
+        tools,
+      },
+    },
+  }, null, 2)}\n`;
+}
+
+/** Renders the isolated `.agents/agents/jarvy-bot.md` definition with built-in tools stripped (`tools: []`).
+ * Jarvy's loopback MCP server is attached via `.agents/mcp_config.json` so all tools load eagerly. */
+export function buildAgyAgentMarkdown(_mcpUrl: string, systemPrompt: string): string {
   return [
     "---",
     `name: ${AGENT_NAME}`,
@@ -276,9 +295,6 @@ export function buildAgyAgentMarkdown(mcpUrl: string, systemPrompt: string): str
     "tools: []",
     "mainAgent: true",
     "subagent: false",
-    "mcpServers:",
-    "  - name: jarvy",
-    `    url: ${safeUrl}`,
     "---",
     "",
     systemPrompt.trim(),
@@ -356,6 +372,11 @@ export class AgyDriver implements CliDriver {
     // `.git` marker enables workspace-scoped `.agents/agents/` discovery inside this Bot-private directory.
     await mkdir(join(isolatedRoot, ".git"), { recursive: true, mode: 0o700 });
     await mkdir(join(isolatedRoot, ".agents", "agents"), { recursive: true, mode: 0o700 });
+    await writeFile(
+      join(isolatedRoot, ".agents", "mcp_config.json"),
+      buildAgyMcpConfig(params.mcpUrl, params.toolNames),
+      { mode: 0o600 },
+    );
     await writeFile(
       join(isolatedRoot, ".agents", "agents", `${AGENT_NAME}.md`),
       buildAgyAgentMarkdown(params.mcpUrl, params.systemPrompt),

@@ -13,10 +13,21 @@ import { autoconfigure } from "../../infra/pi/autoconfig.js";
 import { discoverModels } from "../../infra/models/discovery.js";
 import { ConnectionQuotas } from "./quota.js";
 
+const CLI_PROBE_TTL_MS = 60_000;
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
 /** Model settings and credential operations; HTTP never constructs SDK credentials. */
 export class ModelService {
   /** Subscription connections' usage limits (A94). */
   private readonly quotas: ConnectionQuotas;
+  private readonly cliStatusCache = new Map<string, CacheEntry<CliBackendStatus>>();
+  private readonly cliModelsCache = new Map<string, CacheEntry<ConfiguredModel[]>>();
+  private readonly cliStatusInflight = new Map<string, Promise<CliBackendStatus>>();
+  private readonly cliModelsInflight = new Map<string, Promise<ConfiguredModel[]>>();
   constructor(private readonly store: Store, private readonly credentials: CredentialCoordinator,
     private readonly logins: CredentialLogins, private readonly changed: (connectionId: string) => void, private readonly models: ModelCatalog) {
     this.quotas = new ConnectionQuotas(store, credentials);
@@ -51,30 +62,58 @@ export class ModelService {
   /** Brings pi.dev's newer catalog entries in the background (A49), checking every 4 hours while running (A62). */
   startCatalog() { this.models.start(); }
   stopCatalog() { this.models.stop(); }
-  async builtinModels(provider: string, signal?: AbortSignal) {
+  private async cachedCliModels(provider: string, signal?: AbortSignal, refresh = false): Promise<ConfiguredModel[]> {
     const driver = cliDriverById(provider);
-    if (driver) return driver.listModels(signal);
+    if (!driver) throw new RuntimeFault("runtime_failed", `Unsupported CLI provider: ${provider}`, 400);
+    const now = Date.now();
+    const cached = !refresh ? this.cliModelsCache.get(provider) : undefined;
+    if (cached && cached.expiresAt > now) return cached.value;
+    const inflight = !refresh ? this.cliModelsInflight.get(provider) : undefined;
+    if (inflight) return inflight;
+    const task = driver.listModels(signal).then(models => {
+      this.cliModelsCache.set(provider, { value: models, expiresAt: Date.now() + CLI_PROBE_TTL_MS });
+      return models;
+    }).finally(() => {
+      if (this.cliModelsInflight.get(provider) === task) this.cliModelsInflight.delete(provider);
+    });
+    this.cliModelsInflight.set(provider, task);
+    return task;
+  }
+  async builtinModels(provider: string, signal?: AbortSignal, refresh = false) {
+    if (cliDriverById(provider)) return this.cachedCliModels(provider, signal, refresh);
     return providerModels(this.models.providers(), provider);
   }
-  async catalog(id: string, signal?: AbortSignal) {
+  async catalog(id: string, signal?: AbortSignal, refresh = false) {
     const connection = this.required(this.store.connections.get(id));
-    if (connection.authType === "cli") {
-      const driver = cliDriverById(connection.providerName);
-      if (!driver) throw new RuntimeFault("runtime_failed", `Unsupported CLI provider: ${connection.providerName}`, 400);
-      return driver.listModels(signal);
-    }
+    if (connection.authType === "cli") return this.cachedCliModels(connection.providerName, signal, refresh);
     const credentials = new ConnectionCredentials(this.store.credentials, this.credentials, this.store.account.userMemberId(), id, connection.providerName);
     return modelCatalog(credentials, connection.providerName, this.models);
   }
-  async cliProviderStatus(provider: string, signal?: AbortSignal): Promise<CliBackendStatus> {
+  async cliProviderStatus(provider: string, signal?: AbortSignal, refresh = false): Promise<CliBackendStatus> {
     const driver = cliDriverById(provider);
     if (!driver) throw new RuntimeFault("connection_missing", `Unsupported CLI provider: ${provider}`, 404);
-    return driver.probe(signal);
+    const now = Date.now();
+    const cached = !refresh ? this.cliStatusCache.get(provider) : undefined;
+    if (cached && cached.expiresAt > now) return cached.value;
+    const inflight = !refresh ? this.cliStatusInflight.get(provider) : undefined;
+    if (inflight) return inflight;
+    const task = driver.probe(signal).then(status => {
+      if (status.available && status.authenticated) {
+        this.cliStatusCache.set(provider, { value: status, expiresAt: Date.now() + CLI_PROBE_TTL_MS });
+      } else {
+        this.cliStatusCache.delete(provider);
+      }
+      return status;
+    }).finally(() => {
+      if (this.cliStatusInflight.get(provider) === task) this.cliStatusInflight.delete(provider);
+    });
+    this.cliStatusInflight.set(provider, task);
+    return task;
   }
-  async cliConnectionStatus(id: string, signal?: AbortSignal): Promise<CliBackendStatus> {
+  async cliConnectionStatus(id: string, signal?: AbortSignal, refresh = false): Promise<CliBackendStatus> {
     const connection = this.required(this.store.connections.get(id));
     if (connection.authType !== "cli") throw new RuntimeFault("runtime_failed", "Connection is not a CLI provider.", 400);
-    return this.cliProviderStatus(connection.providerName, signal);
+    return this.cliProviderStatus(connection.providerName, signal, refresh);
   }
   /** What resetting a built-in connection's models would do (A62), after checking pi.dev now. */
   async resetPlan(id: string): Promise<ModelResetPlan> { return (await this.resetting(id)).plan; }

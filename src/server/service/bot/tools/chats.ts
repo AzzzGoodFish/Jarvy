@@ -2,7 +2,10 @@ import { Type } from "typebox";
 import { ChatError } from "../../../shared/chat.js";
 import { chatDetail, chatRows, threadRow } from "../chat-views.js";
 import { botRows } from "../roster.js";
+import { exportJsonToTempFile, ListQueryFields, paginateList } from "./list-query.js";
 import { None, tool } from "./registry.js";
+
+const LIST_MAX_BYTES = 7_000;
 
 const Name = (description: string) => Type.String({ minLength: 1, maxLength: 80, description });
 
@@ -21,10 +24,43 @@ export const chatTools = [
     Type.Object({ environments: Type.Optional(Type.Boolean({ description: "Also give each Bot's work environments" })) }, { additionalProperties: false }), ({ environments }, context) => botRows(context.chats, context.bot, context.scope.roster(),
     environments ? id => context.scope.places.summary(id) : undefined)),
   tool("chats.list", {
-    summary: "List your DMs, channels, and followed threads with unread counts, topics, and subscription state.",
-    detail: "List the chats you are in: DMs, channels and the threads you follow. Each has its type, title (DMs also give the other member's name in with), channel group (section), topic, your unread count (none for threads that are done) and whether you subscribe; threads also give their channel and status.",
+    summary: "List your DMs, channels, and followed threads (open threads by default; filterable, paginated, or exportable with to_file).",
+    detail: "List the chats you are in: DMs, channels and followed threads. By default status='open' omits finished (done) threads so active chats stay compact; pass status='done' or 'all' to include finished threads, type to filter ('all'|'dm'|'channel'|'thread'), query to match title/topic/member names, limit/offset to paginate, or to_file=true to export the full filtered list to temp/.",
   },
-    None, (_args, context) => chatRows(context.chats, context.bot)),
+    Type.Object({
+      type: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("dm"), Type.Literal("channel"), Type.Literal("thread")])),
+      status: Type.Optional(Type.Union([Type.Literal("open"), Type.Literal("done"), Type.Literal("all")], { description: "Thread status filter: open (default), done, or all" })),
+      ...ListQueryFields,
+    }, { additionalProperties: false }), async (input, context, { signal }) => {
+    const all = chatRows(context.chats, context.bot);
+    const typeFilter = input.type ?? "all";
+    const statusFilter = input.status ?? "open";
+    const q = input.query?.trim().toLowerCase();
+    let hiddenDoneThreads = 0;
+    const filtered = all.filter(row => {
+      if (typeFilter !== "all" && row.type !== typeFilter) return false;
+      if (row.type === "thread") {
+        const isDone = row.status === "done";
+        if (statusFilter === "open" && isDone) { hiddenDoneThreads++; return false; }
+        if (statusFilter === "done" && !isDone) return false;
+      }
+      if (q) {
+        const hay = `${row.title} ${row.topic ?? ""} ${row.section ?? ""} ${(row.with ?? []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    if (input.to_file) {
+      return exportJsonToTempFile(context.scope.workspace, "chats", filtered, filtered.length, signal);
+    }
+    const page = paginateList(filtered, { offset: input.offset, limit: input.limit, defaultLimit: 50, maxBytes: LIST_MAX_BYTES });
+    return {
+      chats: page.items,
+      total: page.total,
+      ...(hiddenDoneThreads ? { hiddenDoneThreads } : {}),
+      ...(page.hasMore ? { hasMore: true, nextOffset: page.nextOffset } : {}),
+    };
+  }),
   tool("chats.info", {
     summary: "Get one chat's members, full notice or thread summary (marks it read), unread state, and edit permission.",
     detail: "Details of one chat: members, the channel topic, the full notice or thread summary, your unread count and read position, and whether you subscribe; threads also give their title, status, channel and source message. Members mark the channel's creator and admins (role), and canEdit says whether you can change the chat with chats.update. Reading a notice or summary counts as having seen that version.",
@@ -94,16 +130,32 @@ export const chatTools = [
     return { chatId: chat.id, type: chat.type, subscribed: chat.subscribed, ...(chat.type === "thread" ? { following: chat.following } : {}) };
   }),
   tool("threads.list", {
-    summary: "List a channel's threads (open by default, or done/all).",
-    detail: "List a channel's threads: title, status, reply count, time of the last reply, source message, and whether you follow or subscribe. status is open by default; done and all also work.",
+    summary: "List a channel's threads (open by default; supports status, query, limit/offset pagination, and to_file).",
+    detail: "List a channel's threads: title, status, reply count, time of the last reply, source message, and whether you follow or subscribe. status is open by default; done and all also work. Supports query, limit/offset pagination, and to_file=true.",
   },
-    Type.Object({ chatId: Type.String({ description: "Channel ID" }), status: Type.Optional(Type.Union([Type.Literal("open"), Type.Literal("done"), Type.Literal("all")])) }, { additionalProperties: false }), (input, context) => {
+    Type.Object({
+      chatId: Type.String({ description: "Channel ID" }),
+      status: Type.Optional(Type.Union([Type.Literal("open"), Type.Literal("done"), Type.Literal("all")])),
+      ...ListQueryFields,
+    }, { additionalProperties: false }), async (input, context, { signal }) => {
     const status = input.status ?? "open";
     const channel = context.chat(input.chatId);
     if (channel.type !== "channel") throw new ChatError(400, "Threads belong to channels");
     context.oversee(channel, "threads.list");
-    return context.chats.threads.list(context.bot, input.chatId).filter(entry => status === "all" || entry.chat.status === status)
-      .map(entry => threadRow(context.chats, entry));
+    const q = input.query?.trim().toLowerCase();
+    const filtered = context.chats.threads.list(context.bot, input.chatId)
+      .filter(entry => status === "all" || entry.chat.status === status)
+      .map(entry => threadRow(context.chats, entry))
+      .filter(row => !q || `${row.title} ${row.root?.preview ?? ""}`.toLowerCase().includes(q));
+    if (input.to_file) {
+      return exportJsonToTempFile(context.scope.workspace, "threads", filtered, filtered.length, signal);
+    }
+    const page = paginateList(filtered, { offset: input.offset, limit: input.limit, defaultLimit: 30, maxBytes: LIST_MAX_BYTES });
+    return {
+      threads: page.items,
+      total: page.total,
+      ...(page.hasMore ? { hasMore: true, nextOffset: page.nextOffset } : {}),
+    };
   }),
   tool("threads.follow", {
     summary: "Follow or unfollow a thread (tracks unread replies in chats.list without interrupting).",

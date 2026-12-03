@@ -35,6 +35,8 @@ export async function createBotSession(
     live: options.live,
     environment: options.environment,
     environmentName: options.environmentName,
+    isOwnSandboxRunning: options.isOwnSandboxRunning,
+    writeTempFile: options.writeTempFile,
     jobs: options.jobs,
     secrets: options.secrets,
   });

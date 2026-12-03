@@ -131,12 +131,19 @@ export class BotService {
       if (to) this.deps.deliveries.notify({ to, kind: "job", reason: "finish", actorId: null, payloads: [payload] });
     });
     this.jobs.set(id, jobs);
+    const workspace = new Workspace(
+      record.workspacePath,
+      () => this.environments.current(id, record.workspacePath),
+      () => ({ kind: "computer" as const, cwd: this.environments.default(id, record.workspacePath).directory }),
+      { isOwnSandbox: () => this.environments.isOwnSandbox(id), isOwnSandboxRunning: () => this.environments.isOwnSandboxRunning(id) },
+    );
     let runtime!: AgentRuntime;
     const inbox = new BotInbox(id, store.runtime, chats, files, store.tasks, () => jobs.running(), () => runtime.contextUsage());
     runtime = new AgentRuntime(inbox, (setup, model, reference, activity, shouldEndTurn) =>
       createBotSession(model.backendKind, { store, bot: record, selection: model.selection, reference, credentials,
-        tools: setup.tools, systemPrompt: () => botPromptParts(setup, skills), onHistory: setup.onHistory, activity, live: event => live.event(event),
+        tools: setup.tools, systemPrompt: () => botPromptParts(setup, skills, { codemode: !model.backendKind || model.backendKind === "pi" }), onHistory: setup.onHistory, activity, live: event => live.event(event),
         environment: () => this.environments.current(id, record.workspacePath), environmentName: () => this.environments.here(id, record.workspacePath).name,
+        isOwnSandboxRunning: () => this.environments.isOwnSandboxRunning(id), writeTempFile: (name, content, signal) => workspace.writeTempFile(name, content, signal),
         jobs, secrets: this.deps.secrets.forBot(id), catalog: this.deps.catalog, onReply: this.deps.onReply, shouldEndTurn,
         onCompacted: () => {
           chats.channels.clearNotesSeen(id);
@@ -158,8 +165,6 @@ export class BotService {
           }
           store.chats.inbox.commitHandoff(id, entries);
         });
-    const workspace = new Workspace(record.workspacePath, () => this.environments.current(id, record.workspacePath), () => {
-      const place = this.environments.default(id, record.workspacePath); return { kind: "computer" as const, cwd: place.directory }; });
     const memory = new Memory(join(dirname(record.workspacePath), "history.db"));
     bot = new Bot(id, {
       identity: new Identity(id, store), model: new Model(id, store, resolveThinking),

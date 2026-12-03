@@ -114,6 +114,15 @@ export class BotEnvironments {
     const { home, current } = this.store.environments.placement(botId);
     return { default: name(home), current: name(current), usable: this.usable(botId).map(name) };
   }
+  /** True when the Bot's current working environment is its own computer sandbox. */
+  isOwnSandbox(botId: string): boolean {
+    const current = this.settled(botId);
+    return current.kind === "computer" && current.botId === botId;
+  }
+  /** True when the Bot is in its own computer sandbox AND that sandbox is currently running. */
+  isOwnSandboxRunning(botId: string): boolean {
+    return this.isOwnSandbox(botId) && this.computers.info(botId)?.state === "running";
+  }
   /** The Bot's default environment (A68): its own sandbox. */
   default(botId: string, workspacePath: string): Place { return this.place(botId, this.store.environments.placement(botId).home, workspacePath); }
   /** Where the Bot works now, for the end of each batch. */

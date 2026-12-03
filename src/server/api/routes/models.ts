@@ -5,8 +5,8 @@ import { jsonBody, readJson } from "../middleware/body.js";
 export function modelRoutes(models: ApiServices["models"]) {
   const routes = new Hono<ApiEnv>();
   routes.get("/model-providers", c => c.json({ providers: models.providers() }));
-  routes.get("/model-providers/:provider/models", async c => c.json({ models: await models.builtinModels(c.req.param("provider"), c.req.raw.signal) }));
-  routes.get("/model-providers/:provider/cli-status", async c => c.json(await models.cliProviderStatus(c.req.param("provider"), c.req.raw.signal)));
+  routes.get("/model-providers/:provider/models", async c => c.json({ models: await models.builtinModels(c.req.param("provider"), c.req.raw.signal, c.req.query("refresh") === "1") }));
+  routes.get("/model-providers/:provider/cli-status", async c => c.json(await models.cliProviderStatus(c.req.param("provider"), c.req.raw.signal, c.req.query("refresh") === "1")));
   routes.get("/model-options", c => c.json({ connections: models.options() }));
   routes.post("/model-autoconfig", jsonBody, async c => c.json(models.autoconfigure(await readJson(c))));
   routes.post("/model-discovery", jsonBody, async c => c.json({ models: await models.discover(await readJson(c), c.req.raw.signal) }));
@@ -18,8 +18,8 @@ export function modelRoutes(models: ApiServices["models"]) {
   connections.delete("/:id", async c => {
     await models.delete(c.req.param("id")); return c.json({ ok: true });
   });
-  connections.get("/:id/catalog", async c => c.json({ models: await models.catalog(c.req.param("id"), c.req.raw.signal) }));
-  connections.get("/:id/cli-status", async c => c.json(await models.cliConnectionStatus(c.req.param("id"), c.req.raw.signal)));
+  connections.get("/:id/catalog", async c => c.json({ models: await models.catalog(c.req.param("id"), c.req.raw.signal, c.req.query("refresh") === "1") }));
+  connections.get("/:id/cli-status", async c => c.json(await models.cliConnectionStatus(c.req.param("id"), c.req.raw.signal, c.req.query("refresh") === "1")));
   // Resetting a built-in connection's models to the catalog (A62): what it would do, then doing it.
   connections.get("/:id/reset", async c => c.json(await models.resetPlan(c.req.param("id"))));
   connections.post("/:id/reset", async c => c.json(await models.reset(c.req.param("id"))));

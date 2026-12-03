@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { CommandJobs } from "../../shared/jobs.js";
 import type { SecretAccess } from "../../shared/secret.js";
 import { bashTools } from "./bash.js";
-import { fileTools } from "./files.js";
+import { fileTools, type FileToolsOptions } from "./files.js";
 import {
   EnvironmentAnnouncer,
   type EnvironmentLookup,
@@ -10,6 +10,8 @@ import {
   type WorkspaceTool,
   type WorkspaceToolResult,
 } from "./workspace-types.js";
+
+export type WorkspaceToolsOptions = FileToolsOptions;
 
 export {
   EnvironmentAnnouncer,
@@ -31,12 +33,13 @@ export function workspaceTools(
   jobs: CommandJobs,
   secrets?: SecretAccess,
   announcer?: EnvironmentAnnouncer,
+  options?: WorkspaceToolsOptions,
 ): WorkspaceTool[] {
   const pinned = new AsyncLocalStorage<WorkspaceCallContext>();
   const currentCall = (): WorkspaceCallContext => pinned.getStore() ?? { ...lookup(), toolCallId: null };
   const definitions: WorkspaceTool[] = [
     ...bashTools(currentCall, jobs, secrets),
-    ...fileTools(currentCall),
+    ...fileTools(currentCall, options),
   ];
   return definitions.map(definition =>
     wrapWorkspaceTool(definition, lookup, pinned, secrets, definition.name === "bash_job" ? undefined : announcer));

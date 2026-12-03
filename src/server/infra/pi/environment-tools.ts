@@ -7,6 +7,7 @@ import {
   workspaceTools,
   type EnvironmentLookup,
   type WorkspaceTool,
+  type WorkspaceToolsOptions,
 } from "../tools/workspace.js";
 
 export { EnvironmentAnnouncer };
@@ -18,8 +19,9 @@ export function environmentTools(
   jobs: CommandJobs,
   secrets?: SecretAccess,
   announcer?: EnvironmentAnnouncer,
+  options?: WorkspaceToolsOptions,
 ): ToolDefinition[] {
-  return workspaceTools(lookup, jobs, secrets, announcer).map(toPiTool);
+  return workspaceTools(lookup, jobs, secrets, announcer, options).map(toPiTool);
 }
 
 function toPiTool(tool: WorkspaceTool): ToolDefinition {

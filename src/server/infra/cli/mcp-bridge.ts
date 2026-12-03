@@ -7,6 +7,8 @@ import type { WorkspaceTool } from "../tools/workspace-types.js";
 
 const DEFAULT_PROTOCOL_VERSION = "2025-11-25";
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_INLINE_BYTES = 8 * 1024;
+const SPILL_PREVIEW_BYTES = 5_500;
 const TOKEN_HEX_RE = /^[0-9a-f]{64}$/;
 
 export interface McpToolObserver {
@@ -24,6 +26,10 @@ export interface McpBridgeRegistration {
   readonly secrets?: SecretAccess;
   /** Optional observer for live tool execution events. */
   readonly observer?: McpToolObserver;
+  /** Optional fallback spillover writer saving oversized masked outputs to Bot workspace `temp/` (returns Bot-readable path). */
+  readonly spillOutput?: (toolName: string, content: string, signal?: AbortSignal) => Promise<string | null>;
+  /** Max UTF-8 bytes returned inline before spilling to `spillOutput` (defaults to 8 KB when `spillOutput` is set). */
+  readonly maxInlineBytes?: number;
 }
 
 export interface McpBridgeLease {
@@ -48,6 +54,8 @@ interface LeaseEntry {
   readonly catalog: readonly McpListedTool[];
   readonly secrets?: SecretAccess;
   readonly observer?: McpToolObserver;
+  readonly spillOutput?: (toolName: string, content: string, signal?: AbortSignal) => Promise<string | null>;
+  readonly maxInlineBytes: number;
   turnActive: boolean;
   turnAbort: AbortController | null;
   detachExternalAbort?: () => void;
@@ -135,6 +143,8 @@ export class JarvyMcpBridge {
       catalog,
       secrets: registration.secrets,
       observer: registration.observer,
+      spillOutput: registration.spillOutput,
+      maxInlineBytes: Math.max(1024, registration.maxInlineBytes ?? DEFAULT_MAX_INLINE_BYTES),
       turnActive: false,
       turnAbort: null,
     };
@@ -318,7 +328,7 @@ export class JarvyMcpBridge {
       if (platform) {
         const maskedArgs = lease.secrets ? lease.secrets.masker().maskDeep(rawArgs) : rawArgs;
         const output = await platform.execute(maskedArgs, { toolCallId, signal: combined.signal });
-        const content = formatPlatformOutput(output, lease.secrets);
+        const content = await applySpillLimit(lease, name, formatPlatformOutput(output, lease.secrets), combined.signal);
         const summary = textSummary(content);
         lease.observer?.onEnd?.({ toolCallId, name, output: summary, failed: false });
         return { jsonrpc: "2.0", id, result: { content } };
@@ -326,10 +336,11 @@ export class JarvyMcpBridge {
       const prepared = workspace!.prepareArguments ? workspace!.prepareArguments(rawArgs) : rawArgs;
       const result = await workspace!.execute(prepared, { toolCallId, signal: combined.signal });
       const text = maskText(result.text, lease.secrets);
-      const content: McpContentBlock[] = [
+      const rawContent: McpContentBlock[] = [
         { type: "text", text },
         ...(result.images ?? []).map(img => ({ type: "image" as const, data: img.data, mimeType: img.mimeType })),
       ];
+      const content = await applySpillLimit(lease, name, rawContent, combined.signal);
       lease.observer?.onEnd?.({ toolCallId, name, output: textSummary(content), failed: Boolean(result.isError) });
       return {
         jsonrpc: "2.0",
@@ -408,6 +419,35 @@ function formatPlatformOutput(output: unknown, secrets?: SecretAccess): McpConte
 
 function textSummary(content: readonly McpContentBlock[]): string {
   return content.map(block => block.type === "text" ? (block.text ?? "") : "[image]").filter(Boolean).join("\n");
+}
+
+function sliceUtf8Prefix(text: string, maxBytes: number): string {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) return text;
+  let end = maxBytes;
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) end--;
+  const cut = buf.subarray(0, end).toString("utf8");
+  const lastNewline = cut.lastIndexOf("\n");
+  return lastNewline > cut.length * 0.6 ? cut.slice(0, lastNewline) : cut;
+}
+
+async function applySpillLimit(lease: LeaseEntry, toolName: string, content: McpContentBlock[], signal: AbortSignal): Promise<McpContentBlock[]> {
+  if (!lease.spillOutput) return content;
+  const out: McpContentBlock[] = [];
+  for (const block of content) {
+    if (block.type !== "text" || !block.text) { out.push(block); continue; }
+    const totalBytes = Buffer.byteLength(block.text, "utf8");
+    if (totalBytes <= lease.maxInlineBytes) { out.push(block); continue; }
+    const path = await lease.spillOutput(toolName, block.text, signal).catch(() => null);
+    if (!path) { out.push(block); continue; }
+    const preview = sliceUtf8Prefix(block.text, Math.min(SPILL_PREVIEW_BYTES, lease.maxInlineBytes - 512));
+    const shownBytes = Buffer.byteLength(preview, "utf8");
+    out.push({
+      type: "text",
+      text: `${preview}\n\n[Output truncated: showing first ${shownBytes} of ${totalBytes} bytes. Full output saved to ${path} — use read(path="${path}", offset=1, limit=200) to inspect.]`,
+    });
+  }
+  return out;
 }
 
 function combineSignals(a: AbortSignal, b: AbortSignal): { signal: AbortSignal; dispose: () => void } {
