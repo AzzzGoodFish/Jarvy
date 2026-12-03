@@ -35,6 +35,8 @@ export interface PreparedModel {
   selection: ModelSelection;
   credentialRef: string;
   changeId?: string;
+  /** Execution backend for this selection (e.g. `"pi"`, `"cli:agy"`). Defaults to `"pi"`. */
+  backendKind?: string;
 }
 export interface Workspace {
   prepare(): Promise<void>;

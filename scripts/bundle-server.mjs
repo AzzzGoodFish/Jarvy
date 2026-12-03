@@ -3,13 +3,13 @@
 // bundle, and bundles the standalone zero-dependency jarvy-node CLI into dist/server/jarvy-node.mjs (A115).
 // The jarvy-node bundle intentionally omits the root package.json version so UI/server-only releases preserve its
 // exact SHA-256 and compute nodes receive 304 Not Modified.
-import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 
-rmSync("dist/server", { recursive: true, force: true });
+mkdirSync("dist/server", { recursive: true });
 await build({
   entryPoints: ["src/server/cli.ts"],
-  outfile: "dist/server/server-cli.mjs",
+  outfile: "dist/server/.server-cli.mjs.tmp",
   bundle: true,
   platform: "node",
   format: "esm",
@@ -17,6 +17,7 @@ await build({
   packages: "external",
   logLevel: "warning",
 });
+renameSync("dist/server/.server-cli.mjs.tmp", "dist/server/server-cli.mjs");
 
 const cliLauncher = `#!/usr/bin/env node
 const origEmit = process.emitWarning.bind(process);
@@ -31,12 +32,13 @@ process.emitWarning = (warning, ...args) => {
 };
 await import("./server-cli.mjs");
 `;
-writeFileSync("dist/server/cli.js", cliLauncher);
-chmodSync("dist/server/cli.js", 0o755);
+writeFileSync("dist/server/.cli.js.tmp", cliLauncher);
+chmodSync("dist/server/.cli.js.tmp", 0o755);
+renameSync("dist/server/.cli.js.tmp", "dist/server/cli.js");
 
 await build({
   entryPoints: ["src/connect/node-cli.ts"],
-  outfile: "dist/server/jarvy-node.mjs",
+  outfile: "dist/server/.jarvy-node.mjs.tmp",
   bundle: true,
   platform: "node",
   format: "esm",
@@ -47,4 +49,5 @@ await build({
   },
   logLevel: "warning",
 });
-chmodSync("dist/server/jarvy-node.mjs", 0o755);
+chmodSync("dist/server/.jarvy-node.mjs.tmp", 0o755);
+renameSync("dist/server/.jarvy-node.mjs.tmp", "dist/server/jarvy-node.mjs");

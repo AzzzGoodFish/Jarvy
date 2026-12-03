@@ -1,4 +1,4 @@
-import { joinPrompt, type PromptChange, type PromptPart } from "../../shared/prompt.js";
+import { joinPrompt, type PromptChange, type PromptPart } from "./prompt.js";
 export type { PromptChange };
 
 /** A system prompt that changes mid-session is not swapped in (A56): that would throw away every cached token of the

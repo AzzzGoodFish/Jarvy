@@ -1,5 +1,5 @@
 import { RuntimeFault, publicFault, type BotPhase, type SessionRef } from "../../shared/runtime.js";
-import type { BotSession, PromptResult } from "../../infra/pi/session.js";
+import type { BotSession, PromptResult } from "../../shared/session.js";
 import type { AgentRuntime as RuntimePort, RuntimeSetup, PreparedModel, BotStatus } from "./contracts.js";
 import type { Urgency } from "../../shared/delivery.js";
 import { HANDOFF_MAX_CONTINUES, handoffThreshold, type StagedHandoff } from "../../shared/handoff.js";
@@ -30,8 +30,11 @@ export class AgentRuntime implements RuntimePort {
   constructor(private readonly inbox: BotInbox, private readonly createSession: CreateSession,
     private readonly onStop?: () => Promise<void>, private readonly onHandoffCommit?: (continued: boolean, continues: number) => void) {}
   get activeRunId() { return this.runId; }
-  /** Current session context usage, used by `BotInbox` to attach a watermark when at/above threshold (A99). */
+  private targetBackend(model: PreparedModel | undefined): string { return model?.backendKind ?? "pi"; }
+  /** Current session context usage, used by `BotInbox` to attach a watermark when at/above threshold (A99).
+   * Returns null when the active backend manages context compaction natively. */
   contextUsage(): { tokens: number | null; limit: number } | null {
+    if (this.session?.capabilities.nativeCompaction) return null;
     const context = this.session?.context;
     return context ? { tokens: context.tokens, limit: context.contextWindow } : null;
   }
@@ -39,9 +42,12 @@ export class AgentRuntime implements RuntimePort {
   handoffPort(): HandoffPort {
     return {
       check: wantContinue => {
-        const usage = this.contextUsage();
-        const tokens = usage?.tokens ?? null, limit = usage?.limit ?? 0;
+        const raw = this.session?.context;
+        const tokens = raw?.tokens ?? null, limit = raw?.contextWindow ?? 0;
         const threshold = handoffThreshold(limit);
+        if (this.session?.capabilities.nativeCompaction) {
+          return { ok: false, code: "native_compaction", tokens, limit, threshold, maxContinues: HANDOFF_MAX_CONTINUES };
+        }
         if (this.stagedHandoff) return { ok: false, code: "twice", tokens, limit, threshold, maxContinues: HANDOFF_MAX_CONTINUES };
         if (wantContinue && this.consecutiveContinues >= HANDOFF_MAX_CONTINUES) {
           return { ok: false, code: "continue_limit", tokens, limit, threshold, maxContinues: HANDOFF_MAX_CONTINUES };
@@ -79,15 +85,23 @@ export class AgentRuntime implements RuntimePort {
       catch (error) { this.fail(error); throw error; }
     });
   }
-  private async ensureSession(): Promise<BotSession> {
-    const reference = this.inbox.reference(this.setup!.workspace.cwd);
-    if (this.session) {
-      // Reads this.model inside the lock so a concurrent change is never reverted by a stale selection.
-      try { await this.exclusive(() => this.session!.configure(this.model!.selection)); return this.session; }
-      catch (error) { await this.session.dispose(); this.session = undefined; throw error; }
-    }
-    this.session = await this.createSession(this.setup!, this.model!, reference, phase => this.activity(phase), () => this.stagedHandoff !== null);
-    return this.session;
+  private ensureSession(): Promise<BotSession> {
+    // Reads this.model inside the lock so a concurrent model or backend change is never reverted by a stale selection.
+    return this.exclusive(async () => {
+      const targetBackend = this.targetBackend(this.model);
+      if (this.session) {
+        if (this.session.capabilities.backendKind === targetBackend) {
+          try { await this.session.configure(this.model!.selection); return this.session; }
+          catch (error) { await this.session.dispose(); this.session = undefined; throw error; }
+        }
+        const previous = this.session;
+        this.session = undefined;
+        await previous.dispose();
+      }
+      const reference = this.inbox.reference(this.setup!.workspace.cwd);
+      this.session = await this.createSession(this.setup!, this.model!, reference, phase => this.activity(phase), () => this.stagedHandoff !== null);
+      return this.session;
+    });
   }
   /** Something was delivered (A41); the runtime only looks at how urgent it is. Interrupt: abort the running
    * turn and start over with everything pending (A05). Queue: steer it into the running turn, or wake an idle
@@ -108,10 +122,11 @@ export class AgentRuntime implements RuntimePort {
   /** Puts the notices a running turn has not been told into it (A39, A77); nothing is woken. A steer that does not
    * go through leaves them for the next batch. Serialised, so two quick deliveries cannot both read the same rows. */
   private steer(urgency: "queue" | "digest") {
+    if (!this.session?.capabilities.supportsSteer) return;
     this.notices = this.notices.catch(() => {}).then(async () => {
       const pending = this.inbox.notices(null, urgency);
-      if (!pending || this.stopping || !this.prompting) return;
-      if (this.session?.steer(pending.xml)) this.inbox.tell(pending.ids);
+      if (!pending || this.stopping || !this.prompting || !this.session?.capabilities.supportsSteer) return;
+      if (this.session.steer(pending.xml)) this.inbox.tell(pending.ids);
     }).catch(error => { console.error("[bot] steer failed", { botId: this.inbox.botId, error }); });
   }
   private wake() { if (!this.stopping) { this.wakeVersion++; this.schedule(); } }
@@ -164,6 +179,9 @@ export class AgentRuntime implements RuntimePort {
       } finally { this.prompting = false; this.promptTask = undefined; this.stagedHandoff = null; }
       this.runId = null;
       if (staged && outcome !== "failed") await this.performHandoff(staged);
+      else if (!this.stopping && this.session && this.model && this.session.capabilities.backendKind !== this.targetBackend(this.model)) {
+        await this.ensureSession();
+      }
       this.update({ status: "idle", activity: null });
     }
   }
@@ -212,7 +230,26 @@ export class AgentRuntime implements RuntimePort {
   async changeModel(model: PreparedModel): Promise<PreparedModel> {
     try {
       return await this.exclusive(async () => {
-        const actual = await this.session!.configure(model.selection);
+        const targetBackend = this.targetBackend(model);
+        if (!this.session || this.session.capabilities.backendKind !== targetBackend) {
+          if (this.prompting) {
+            // Different backend requested mid-turn: defer session recreation until the active turn finishes.
+            this.model = model;
+            this.update({ error: null });
+            return this.model;
+          }
+          const previous = this.session;
+          this.session = undefined;
+          await previous?.dispose();
+          const reference = this.inbox.reference(this.setup!.workspace.cwd);
+          const created = await this.createSession(this.setup!, model, reference, phase => this.activity(phase), () => this.stagedHandoff !== null);
+          this.session = created;
+          const actual = created.thinkingLevel ?? model.selection.thinkingLevel;
+          this.model = { ...model, selection: { ...model.selection, thinkingLevel: model.selection.thinkingLevel === "auto" ? "auto" : actual } };
+          this.update({ status: "idle", activity: null, error: null });
+          return this.model;
+        }
+        const actual = await this.session.configure(model.selection);
         this.model = { ...model, selection: { ...model.selection, thinkingLevel: model.selection.thinkingLevel === "auto" ? "auto" : actual } };
         // A running turn keeps its status; only clear a previous error.
         this.update(this.prompting ? { error: null } : { status: "idle", activity: null, error: null });
