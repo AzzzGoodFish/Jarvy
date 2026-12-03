@@ -24,7 +24,8 @@ export function CliStatusPanel({ connection, providerName, onRefreshCatalog }: {
     let alive = true;
     setLoading(true);
     setError("");
-    const req = connectionId ? api.cliConnectionStatus(connectionId) : api.cliProviderStatus(providerName);
+    const refresh = tick > 0;
+    const req = connectionId ? api.cliConnectionStatus(connectionId, refresh) : api.cliProviderStatus(providerName, refresh);
     void req
       .then(result => { if (alive) setStatus(result); })
       .catch(reason => { if (alive) setError(errorText(reason, "cli.probeFailed")); })

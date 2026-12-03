@@ -4,7 +4,10 @@ import type { QuestionSpec } from "../../../../contract/chat.js";
 import { listing } from "../../chat/files.js";
 import { messageRow } from "../chat-views.js";
 import type { ToolContext } from "./context.js";
+import { exportJsonToTempFile, paginateList } from "./list-query.js";
 import { MessageId, tool } from "./registry.js";
+
+const MESSAGES_MAX_BYTES = 7_500;
 
 const QuestionOption = Type.Object({
   label: Type.String({ minLength: 1, maxLength: 80, description: "Text shown on the option" }),
@@ -17,58 +20,79 @@ async function rows(context: ToolContext, messages: readonly ChatMessage[], sign
   signal?.throwIfAborted();
   return messages.map(message => messageRow(context.chats, context.bot, message, listing(message)));
 }
-/** One page of a sequential read; the read position moves to its last message. */
-async function page(context: ToolContext, chatId: string, messages: ChatMessage[], limit: number, signal?: AbortSignal) {
-  const shown = messages.slice(0, limit);
+/** One page of a sequential read; the read position moves to its last returned message. */
+async function page(context: ToolContext, chatId: string, messages: ChatMessage[], limit: number, signal?: AbortSignal, maxBytes?: number) {
+  const candidates = messages.slice(0, limit);
+  const candidateRows = await rows(context, candidates, signal);
+  const sliced = maxBytes !== undefined
+    ? paginateList(candidateRows, { limit, defaultLimit: limit, maxBytes })
+    : { items: candidateRows, hasMore: false };
+  const shownMessages = candidates.slice(0, sliced.items.length);
   // The agent Bot reading a chat it isn't in (A93) has no read position there.
   const chat = context.chats.get(context.bot, chatId);
-  if (shown.length && (!chat || context.isMember(chat))) context.chats.channels.markRead(context.bot, chatId, shown.at(-1)!.sequence);
-  return { messages: await rows(context, shown, signal), ...(messages.length > limit ? { hasMore: true } : {}) };
+  if (shownMessages.length && (!chat || context.isMember(chat))) context.chats.channels.markRead(context.bot, chatId, shownMessages.at(-1)!.sequence);
+  const hasMore = messages.length > shownMessages.length || sliced.hasMore;
+  return { messages: sliced.items, ...(hasMore ? { hasMore: true } : {}) };
 }
 
 /** Reading, searching, sending, asking and reacting. What reaches the chat goes through the runtime's send (A53). */
 export const messageTools = [
   tool("messages.read", {
-    summary: "Read messages in a chat (by after sequence, around a messageId, or unread=true across chats).",
-    detail: "Read messages; their files are listed by id, name, type and size, for files.get and files.view. Three ways: ① chatId + after: read on from that sequence number (from the start by default); ② around with a message ID: that message and context messages on each side (5 by default), to see the context; this doesn't move your read position; ③ unread=true: your unread messages, in one chat with chatId, or without it in every chat with unread (grouped by chat, the most recently active first, up to limit messages in all; threads that are done are left out). ① and ③ move your read position to the last message read; hasMore=true means there is more, so call again.",
+    summary: "Read messages in a chat (by after sequence, around a messageId, or unread=true across chats; supports to_file).",
+    detail: "Read messages; their files are listed by id, name, type and size, for files.get and files.view. Three ways: ① chatId + after: read on from that sequence number (from the start by default); ② around with a message ID: that message and context messages on each side (5 by default), to see the context; this doesn't move your read position; ③ unread=true: your unread messages, in one chat with chatId, or without it in every chat with unread (grouped by chat, the most recently active first, up to limit messages in all; threads that are done are left out). ① and ③ move your read position to the last message read; hasMore=true means there is more, so call again. Pass to_file=true to write the full result as JSON to temp/ and return only its path.",
   },
     Type.Object({ chatId: Type.Optional(Type.String()), after: Type.Optional(Type.Integer({ minimum: 0 })), around: Type.Optional(MessageId),
-      context: Type.Optional(Type.Integer({ minimum: 0, maximum: 50 })), unread: Type.Optional(Type.Boolean()), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }, { additionalProperties: false }), async (input, context, { signal }) => {
+      context: Type.Optional(Type.Integer({ minimum: 0, maximum: 50 })), unread: Type.Optional(Type.Boolean()), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+      to_file: Type.Optional(Type.Boolean({ description: "Write full result as JSON to temp/ and return only its path" })) }, { additionalProperties: false }), async (input, context, { signal }) => {
     const chats = context.chats, bot = context.bot;
     const limit = input.limit ?? 30, modes = [input.after !== undefined, input.around !== undefined, input.unread === true].filter(Boolean).length;
+    const byteBudget = input.to_file ? undefined : MESSAGES_MAX_BYTES;
     if (modes > 1) throw new ChatError(400, "Use one of after, around or unread");
     if (input.around !== undefined) {
       const messages = chats.around(bot, input.around, input.context ?? 5);
       if (input.chatId !== undefined && messages[0]?.chatId !== input.chatId) throw new ChatError(404, "Message not found in this chat");
       context.oversee(context.chat(messages[0]!.chatId), "messages.read", input.around);
-      return { chatId: messages[0]!.chatId, messages: await rows(context, messages, signal) };
+      const result = { chatId: messages[0]!.chatId, messages: await rows(context, messages, signal) };
+      if (input.to_file) return exportJsonToTempFile(context.scope.workspace, "messages", result, result.messages.length, signal);
+      return result;
     }
     if (input.unread && input.chatId === undefined) {
       // The chats of the batch's unread list, newest first, up to `limit` messages in all (A70): the rest comes next call.
       const found = [];
-      let left = limit, more = false;
+      let left = limit, more = false, usedBytes = 0;
       for (const chat of chats.channels.digest(bot).unread) {
-        if (!left) { more = true; break; }
-        const read = await page(context, chat.chatId, chats.unreadMessages(bot, chat.chatId, left + 1), left, signal);
-        found.push({ chatId: chat.chatId, type: chat.type, title: chat.title, ...read });
+        if (!left || (byteBudget !== undefined && found.length > 0 && usedBytes >= byteBudget)) { more = true; break; }
+        const remainingBytes = byteBudget !== undefined ? Math.max(1024, byteBudget - usedBytes) : undefined;
+        const read = await page(context, chat.chatId, chats.unreadMessages(bot, chat.chatId, left + 1), left, signal, remainingBytes);
+        const entry = { chatId: chat.chatId, type: chat.type, title: chat.title, ...read };
+        found.push(entry);
         left -= read.messages.length;
-        more = !!read.hasMore;
+        usedBytes += Buffer.byteLength(JSON.stringify(entry), "utf8");
+        if (read.hasMore) { more = true; break; }
       }
-      return { chats: found, ...(more ? { hasMore: true } : {}) };
+      const result = { chats: found, ...(more ? { hasMore: true } : {}) };
+      if (input.to_file) {
+        const count = found.reduce((sum, entry) => sum + entry.messages.length, 0);
+        return exportJsonToTempFile(context.scope.workspace, "messages-unread", result, count, signal);
+      }
+      return result;
     }
     if (input.chatId === undefined) throw new ChatError(400, "chatId is required unless unread=true");
     const chat = context.chat(input.chatId);
     if (!input.unread) context.oversee(chat, "messages.read");
     const messages = input.unread ? (context.isMember(chat) ? chats.unreadMessages(bot, chat.id, limit + 1) : []) : chats.read(bot, chat.id, input.after ?? 0, limit + 1);
-    return { chatId: chat.id, ...await page(context, chat.id, messages, limit, signal) };
+    const result = { chatId: chat.id, ...await page(context, chat.id, messages, limit, signal, byteBudget) };
+    if (input.to_file) return exportJsonToTempFile(context.scope.workspace, "messages", result, result.messages.length, signal);
+    return result;
   }),
   // `mine`: only what this Bot sent; those messages carry the History ID of the turn that sent them (A21).
   tool("messages.search", {
-    summary: "Search message text in one chat or all readable chats (mine=true returns only yours with History IDs).",
-    detail: "Search message text. With chatId, only that chat; without it, every chat you can see, and each result says which chat it is in. Results list their files like messages.read. mine=true: only messages you sent; each carries the History ID of the turn that sent it.",
+    summary: "Search message text in one chat or all readable chats (mine=true returns only yours with History IDs; supports to_file).",
+    detail: "Search message text. With chatId, only that chat; without it, every chat you can see, and each result says which chat it is in. Results list their files like messages.read. mine=true: only messages you sent; each carries the History ID of the turn that sent it. Pass to_file=true to write all matched results as JSON to temp/.",
   },
     Type.Object({ chatId: Type.Optional(Type.String()), query: Type.String({ minLength: 1, maxLength: 500 }), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
-      mine: Type.Optional(Type.Boolean({ description: "Only messages you sent" })) }, { additionalProperties: false }), (input, context) => {
+      mine: Type.Optional(Type.Boolean({ description: "Only messages you sent" })),
+      to_file: Type.Optional(Type.Boolean({ description: "Write full search results as JSON to temp/ and return only its path" })) }, { additionalProperties: false }), async (input, context, { signal }) => {
     const chats = context.chats, bot = context.bot, sender = input.mine ? bot : undefined;
     const within = input.chatId === undefined ? null : context.chat(input.chatId);
     const found = within ? chats.search(bot, within.id, input.query, input.limit ?? 30, sender) : chats.searchAll(bot, input.query, input.limit ?? 30, undefined, sender);
@@ -77,7 +101,9 @@ export const messageTools = [
     // The agent Bot finding messages in chats it isn't in (A93) is logged once for each such chat.
     const seen = new Set<string>();
     for (const message of found) { const chat = chatOf(message.chatId); if (chat && !seen.has(chat.id)) { seen.add(chat.id); context.oversee(chat, "messages.search", `「${input.query.slice(0, 80)}」`); } }
-    return found.map(message => messageRow(chats, bot, message, listing(message), input.chatId === undefined ? chatOf(message.chatId) : null));
+    const mapped = found.map(message => messageRow(chats, bot, message, listing(message), input.chatId === undefined ? chatOf(message.chatId) : null));
+    if (input.to_file) return exportJsonToTempFile(context.scope.workspace, "search", mapped, mapped.length, signal);
+    return mapped;
   }),
   tool("messages.send", {
     summary: "Send a chat message by chatId or member name (to), with optional thread, replyTo, alsoToChannel, and file attachments.",

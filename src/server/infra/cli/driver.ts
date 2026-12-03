@@ -26,6 +26,8 @@ export interface CliSpawnParams {
   modelId: string;
   systemPrompt: string;
   mcpUrl: string;
+  /** Tool names exposed on the loopback MCP bridge (marked eager so the CLI never asks to read host schema files). */
+  toolNames?: readonly string[];
   conversationId?: string | null;
 }
 

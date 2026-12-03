@@ -11,17 +11,34 @@ const CHUNK = 4 * 1024 * 1024;
 
 /** The Bot's workspace on the machine running Jarvy (its files, sessions and History live beside it), and where its tools
  * run now (A50). Files move between the chat and the Bot only through here, in the environment it works in. */
+export interface WorkspaceTempOptions {
+  isOwnSandbox?: () => boolean;
+  isOwnSandboxRunning?: () => boolean;
+}
+
 export class Workspace implements WorkspacePort {
   private readonly local: LocalWorkspace;
-  constructor(cwd: string, private readonly current: () => WorkEnvironment, readonly home: () => { kind: EnvironmentKind; cwd: string }) {
+  constructor(
+    cwd: string,
+    private readonly current: () => WorkEnvironment,
+    readonly home: () => { kind: EnvironmentKind; cwd: string },
+    private readonly tempOptions?: WorkspaceTempOptions,
+  ) {
     this.local = new LocalWorkspace(cwd);
   }
   async prepare() { await this.local.prepare(); }
-  /** A file in the temporary directory of the environment the Bot works in, by the path it sees there. */
+  /** A file in the temporary directory of the environment the Bot works in, by the path it sees there.
+   * When the Bot is in its own sandbox and the sandbox is stopped, writes to the control-plane workspace `temp/`
+   * directly without cold-booting the sandbox (readable immediately via `read` fast-path). */
   async writeTempFile(name: string, content: string, signal?: AbortSignal) {
     const env = this.current();
     if (env.local) return this.local.writeTempFile(name, content, signal);
+    if (this.tempOptions?.isOwnSandbox?.() && !this.tempOptions?.isOwnSandboxRunning?.()) {
+      await this.local.writeTempFile(name, content, signal);
+      return `temp/${name}`;
+    }
     const path = `${tempOf(env)}/${name}`;
+    await env.mkdir(tempOf(env));
     await env.writeFile(path, content);
     return path;
   }

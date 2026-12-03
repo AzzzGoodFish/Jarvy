@@ -43,6 +43,10 @@ export interface SessionOptions {
   environment: () => WorkEnvironment;
   /** Human-readable name of the current environment, for background job labels (A98). */
   environmentName?: () => string;
+  /** Returns true when the Bot's own computer sandbox is currently running. */
+  isOwnSandboxRunning?: () => boolean;
+  /** Writes a temporary file inside the Bot's workspace `temp/` (cold-safe when sandbox is stopped). */
+  writeTempFile?: (name: string, content: string, signal?: AbortSignal) => Promise<string>;
   /** Per-Bot background bash job manager (A98). */
   jobs: CommandJobs;
   /** The Bot's secrets (A52): placeholders in bash, and masking of what reaches the model and the chat. */
@@ -188,7 +192,11 @@ export class PiSession implements BotSession {
     await resourceLoader.reload();
     const result = await createAgentSession({ cwd: bot.workspacePath, agentDir, sessionManager, settingsManager, resourceLoader, modelRuntime: models, model,
       thinkingLevel: resolveThinking(model, selection.thinkingLevel), tools,
-      customTools: environmentTools(() => ({ env: options.environment(), name: options.environmentName?.() ?? "your sandbox" }), options.jobs, options.secrets, adapter.envAnnouncer) });
+      customTools: environmentTools(
+        () => ({ env: options.environment(), name: options.environmentName?.() ?? "your sandbox" }),
+        options.jobs, options.secrets, adapter.envAnnouncer,
+        { localTempDir: join(options.bot.workspacePath, "temp"), isOwnSandboxRunning: options.isOwnSandboxRunning },
+      ) });
     adapter.session = result.session; adapter.settings = settingsManager;
     if (result.extensionsResult.errors.length || !tools.every(name => adapter.session.getActiveToolNames().includes(name))) {
       adapter.session.dispose(); throw new RuntimeFault("tools_missing", "Couldn't load the run's tools.");

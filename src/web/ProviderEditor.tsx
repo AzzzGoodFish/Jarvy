@@ -44,7 +44,8 @@ export function ProviderEditor({ connection, preset, defaultName, saved = false,
   useEffect(() => {
     if (custom) return;
     let alive = true; setFetching(true);
-    const request = connection ? api.modelCatalog(connection.id) : api.providerModels(preset!.id);
+    const refresh = catalogTick > 0;
+    const request = connection ? api.modelCatalog(connection.id, refresh) : api.providerModels(preset!.id, refresh);
     void request.then(result => {
       if (!alive) return;
       const ids = new Set(result.models.map(model => model.id));
@@ -97,6 +98,8 @@ export function ProviderEditor({ connection, preset, defaultName, saved = false,
       }
       for (const item of drafts) if (item.selected) await api.saveConnectionModel(saved.id, item.model, item.originalId);
       for (const original of new Set([...removed, ...drafts.filter(item => item.originalId && !item.selected).map(item => item.originalId!)])) await api.deleteConnectionModel(saved.id, original);
+      setRemoved([]);
+      setDrafts(current => current.map(item => item.selected ? { ...item, originalId: item.model.id } : { ...item, originalId: undefined }));
       setKey("");
       await onSaved(saved.id); setNotice(t("editor.saved"));
     }, "editor.saveFailed");

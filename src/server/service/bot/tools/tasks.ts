@@ -2,7 +2,10 @@ import { Type } from "typebox";
 import { describeSchedule, localIso, TASK_MINUTES_MIN } from "../../../shared/task.js";
 import type { Task } from "../../../../contract/tasks.js";
 import { ChatError } from "../../../shared/chat.js";
+import { exportJsonToTempFile, ListQueryFields, paginateList } from "./list-query.js";
 import { tool } from "./registry.js";
+
+const TASKS_MAX_BYTES = 7_000;
 
 const Clock = { hour: Type.Integer({ minimum: 0, maximum: 23 }), minute: Type.Integer({ minimum: 0, maximum: 59 }) };
 const Schedule = Type.Union([
@@ -27,11 +30,40 @@ export function taskRow(task: Task, full = false) {
 /** The tasks tools (A58): each Bot manages its own scheduled tasks, including those its owner made for it. */
 export const taskTools = [
   tool("tasks.list", {
-    summary: "List your scheduled tasks with schedules, states, next/last runs, and local timeZone.",
-    detail: "List your scheduled tasks: each one's id, name, schedule, state (active, paused or done), next and last run. Times are this machine's local time, which timeZone names.",
+    summary: "List your scheduled tasks (active and paused by default; supports state, query, limit/offset, and to_file).",
+    detail: "List your scheduled tasks: each one's id, name, schedule, state (active, paused or done), next and last run. Times are this machine's local time, which timeZone names. By default state='open' shows active and paused tasks and reports doneCount; pass state='done' or 'all' to view finished tasks, query to filter, limit/offset to paginate, or to_file=true to export to temp/.",
   },
-    Type.Object({}, { additionalProperties: false }), (_args, context) => ({ timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, now: localIso(Date.now()),
-    tasks: context.scope.tasks.list(context.bot).map(task => taskRow(task)) })),
+    Type.Object({
+      state: Type.Optional(Type.Union([Type.Literal("open"), Type.Literal("active"), Type.Literal("paused"), Type.Literal("done"), Type.Literal("all")], {
+        description: "Filter by task state: open (active+paused, default), active, paused, done, or all",
+      })),
+      ...ListQueryFields,
+    }, { additionalProperties: false }), async (input, context, { signal }) => {
+    const all = context.scope.tasks.list(context.bot);
+    const doneCount = all.filter(task => task.state === "done").length;
+    const stateFilter = input.state ?? "open";
+    const q = input.query?.trim().toLowerCase();
+    const filtered = all
+      .filter(task => {
+        if (stateFilter === "open" && task.state === "done") return false;
+        if (stateFilter !== "open" && stateFilter !== "all" && task.state !== stateFilter) return false;
+        if (q && !`${task.name} ${describeSchedule(task.schedule)}`.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .map(task => taskRow(task));
+    const meta = { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, now: localIso(Date.now()) };
+    if (input.to_file) {
+      return exportJsonToTempFile(context.scope.workspace, "tasks", { ...meta, tasks: filtered }, filtered.length, signal);
+    }
+    const page = paginateList(filtered, { offset: input.offset, limit: input.limit, defaultLimit: 50, maxBytes: TASKS_MAX_BYTES });
+    return {
+      ...meta,
+      tasks: page.items,
+      total: page.total,
+      ...(stateFilter === "open" && doneCount ? { doneCount } : {}),
+      ...(page.hasMore ? { hasMore: true, nextOffset: page.nextOffset } : {}),
+    };
+  }),
   tool("tasks.get", "One of your scheduled tasks in full, with its instruction.",
     ByID, ({ id }, context) => {
     const task = context.scope.tasks.get(context.bot, id);

@@ -25,6 +25,7 @@ import {
 const DEFAULT_IDLE_EVICT_MS = 5 * 60_000;
 const DEFAULT_CONTEXT_WINDOW = 1_000_000;
 const MAX_STDERR_BYTES = 8 * 1024;
+const CLI_MAX_INLINE_BYTES = 7_500;
 
 export interface CliSessionOptions {
   store: Store;
@@ -39,6 +40,8 @@ export interface CliSessionOptions {
   live?: (event: LiveEvent) => void;
   environment: () => WorkEnvironment;
   environmentName?: () => string;
+  isOwnSandboxRunning?: () => boolean;
+  writeTempFile?: (name: string, content: string, signal?: AbortSignal) => Promise<string>;
   jobs: CommandJobs;
   secrets?: SecretAccess;
   /** Override idle process eviction delay in ms (defaults to `JARVY_CLI_IDLE_MS` or 5 min). */
@@ -70,6 +73,8 @@ export class CliSession implements BotSession {
   private contextWindow: number;
   private conversationId: string | null;
   private readonly fallbackSessionId: string;
+  private registeredToolNames: string[] = [];
+  private spillSeq = 0;
   private lease!: McpBridgeLease;
   private child: ChildProcess | null = null;
   private stdoutReader: ReadlineInterface | null = null;
@@ -139,13 +144,29 @@ export class CliSession implements BotSession {
       options.jobs,
       options.secrets,
       session.envAnnouncer,
+      {
+        maxInlineBytes: CLI_MAX_INLINE_BYTES,
+        localTempDir: join(options.bot.workspacePath, "temp"),
+        isOwnSandboxRunning: options.isOwnSandboxRunning,
+      },
     );
+    session.registeredToolNames = [...options.tools.map(t => t.name), ...wsTools.map(t => t.name)];
+
+    const spillOutput = options.writeTempFile
+      ? async (toolName: string, content: string, signal?: AbortSignal) => {
+        const ext = content.trimStart().startsWith("{") || content.trimStart().startsWith("[") ? "json" : "txt";
+        const safe = toolName.replace(/[^a-zA-Z0-9_-]/g, "_");
+        return options.writeTempFile!(`tool-${safe}-${++session.spillSeq}-${randomUUID().slice(0, 6)}.${ext}`, content, signal);
+      }
+      : undefined;
 
     session.lease = await options.bridge.register({
       botId: options.bot.id,
       tools: options.tools,
       workspaceTools: wsTools,
       secrets: options.secrets,
+      maxInlineBytes: CLI_MAX_INLINE_BYTES,
+      spillOutput,
       observer: {
         onStart: event => {
           options.activity("tool");
@@ -287,6 +308,7 @@ export class CliSession implements BotSession {
       modelId: this.effectiveModelId,
       systemPrompt: this.prompts.current,
       mcpUrl: this.lease.url,
+      toolNames: this.registeredToolNames,
       conversationId: this.conversationId,
     });
 

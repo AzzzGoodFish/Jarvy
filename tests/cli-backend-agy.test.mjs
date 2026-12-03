@@ -8,6 +8,7 @@ import {
   AgyDriver,
   buildAgyAgentMarkdown,
   buildAgyLockdownSettings,
+  buildAgyMcpConfig,
   parseAgyModels,
   parseAgyOutputLine,
   parseAgyUsage,
@@ -107,8 +108,17 @@ test("AgyDriver parsers: models folding & thinkingLevelMap, /usage TSV, stream-j
   assert.match(md, /tools: \[\]/);
   assert.match(md, /mainAgent: true/);
   assert.match(md, /subagent: false/);
-  assert.match(md, /url: http:\/\/127\.0\.0\.1:9999\/mcp\/tok/);
+  assert.doesNotMatch(md, /mcpServers:/);
   assert.match(md, /You are Jarvy Bot\./);
+
+  const mcpCfg = JSON.parse(buildAgyMcpConfig("http://127.0.0.1:9999/mcp/tok", ["chat", "read", "bash"]));
+  assert.equal(mcpCfg.mcpServers.jarvy.serverUrl, "http://127.0.0.1:9999/mcp/tok");
+  assert.equal(mcpCfg.mcpServers.jarvy.timeoutSeconds, 600);
+  assert.deepEqual(mcpCfg.mcpServers.jarvy.tools, {
+    chat: { eager: true },
+    read: { eager: true },
+    bash: { eager: true },
+  });
 
   const settings = JSON.parse(buildAgyLockdownSettings());
   assert.equal(settings.disableSlashCommands, true);
@@ -174,9 +184,8 @@ const model = modelIdx >= 0 ? args[modelIdx + 1] : "unknown";
 const resumedConv = convIdx >= 0 ? args[convIdx + 1] : null;
 const convId = resumedConv || "conv-mock-001";
 
-const agentMd = readFileSync(join(process.cwd(), ".agents", "agents", "jarvy-bot.md"), "utf8");
-const urlMatch = /url:\\s*(http:\\/\\/[^\\s]+)/.exec(agentMd);
-const mcpUrl = urlMatch ? urlMatch[1] : "";
+const mcpConfig = JSON.parse(readFileSync(join(process.cwd(), ".agents", "mcp_config.json"), "utf8"));
+const mcpUrl = mcpConfig?.mcpServers?.jarvy?.serverUrl || "";
 
 appendFileSync(${JSON.stringify(spawnLogPath)}, JSON.stringify({
   pid: process.pid,

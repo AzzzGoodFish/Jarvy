@@ -12,15 +12,14 @@ export function ModelSettings({ connections, onChanged }: { connections: ModelCo
   const [page, setPage] = useState<"list" | "choose" | "editor">("list");
   const [preset, setPreset] = useState<ProviderPreset>();
   const [id, setId] = useState<string>();
-  const [revision, setRevision] = useState(0);
   const quotas = useQuotas(page === "list" ? connections : []);
-  const back = () => { setPage("list"); setId(undefined); setPreset(undefined); setRevision(0); };
+  const back = () => { setPage("list"); setId(undefined); setPreset(undefined); };
   const group = (connection: ModelConnection) => groupOf({ authType: connection.authType, custom: connection.kind === "custom" });
   let defaultName = preset?.name ?? "";
   if (preset) { let suffix = 2; while (connections.some(item => item.displayName === defaultName)) defaultName = `${preset.name} ${suffix++}`; }
   if (page === "choose") return <ProviderPicker onBack={back} onSelect={selected => { setPreset(selected); setId(undefined); setPage("editor"); }}/>;
-  if (page === "editor") return <ProviderEditor key={revision} connection={connections.find(item => item.id === id)} preset={preset} defaultName={defaultName} saved={revision > 0}
-    onBack={back} onChanged={onChanged} onConnected={async connectedId => { await onChanged(); setId(connectedId); setPreset(undefined); }} onSaved={async savedId => { await onChanged(); setId(savedId); setPreset(undefined); setRevision(value => value + 1); }}/>;
+  if (page === "editor") return <ProviderEditor key={id ?? preset?.id ?? "new"} connection={connections.find(item => item.id === id)} preset={preset} defaultName={defaultName}
+    onBack={back} onChanged={onChanged} onConnected={async connectedId => { await onChanged(); setId(connectedId); setPreset(undefined); }} onSaved={async savedId => { await onChanged(); setId(savedId); setPreset(undefined); }}/>;
   return <div className="jv-page">
     <header className="jv-page-header"><h2>{t("settings.models")}</h2>
       <Button className="jv-primary" onClick={() => setPage("choose")}><PlusIcon/>{t("models.add")}</Button></header>
