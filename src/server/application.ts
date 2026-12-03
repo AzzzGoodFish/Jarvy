@@ -29,11 +29,13 @@ import { RuntimeFault } from "./shared/runtime.js";
 import { runBounded, type ShutdownStepOutcome } from "./shared/shutdown.js";
 import type { CloudStorageConfig, CloudSyncStatus } from "./shared/cloud-storage.js";
 import { CloudSync } from "./infra/cloud/sync.js";
+import { JarvyMcpBridge } from "./infra/cli/mcp-bridge.js";
 import type { SessionFactory } from "./infra/pi/session.js";
 
 export class Application {
   readonly events = new Changes();
   readonly credentials = new CredentialCoordinator();
+  readonly mcpBridge = new JarvyMcpBridge();
   readonly chats: ChatService;
   /** Every delivery goes through here (A41, A61). */
   readonly deliveries: Deliveries;
@@ -88,7 +90,7 @@ export class Application {
     // One model catalog: the settings' provider lists and the models a Bot's session installs read the same entries.
     const catalog = new ModelCatalog(dataDir);
     this.bots = new BotService({ store, chats: this.chats, deliveries: this.deliveries, files: this.files, credentials: this.credentials, secrets: this.secrets, connectors: this.connectors, tasks: this.tasks, catalog, cloud,
-      changed: id => this.events.publish({ kind: "bot", id, status: this.bots.status(id) }), listChanged: () => this.events.publish({ kind: "bots" }), factory,
+      changed: id => this.events.publish({ kind: "bot", id, status: this.bots.status(id) }), listChanged: () => this.events.publish({ kind: "bots" }), factory, mcpBridge: this.mcpBridge,
       listening: () => this.connection.where(), onReply: (connectionId, provider, headers) => this.models.observeReply(connectionId, provider, headers),
       onEnvironmentClosed: id => { this.terminals.closeForEnvironment(id); this.envFiles.closeForEnvironment(id); } });
     this.terminals = new TerminalService({
@@ -166,6 +168,7 @@ export class Application {
           runBounded("auth.close", envMs, () => this.auth.close(), log),
           runBounded("bots.close", budget, () => this.bots.close({ botTimeoutMs: stepMs, envTimeoutMs: envMs, log }), log),
         ]);
+        outcomes.push(await runBounded("mcpBridge.close", envMs, () => this.mcpBridge.close(), log));
         outcomes.push(await runBounded("credentials.close", envMs, () => this.credentials.close(), log));
         this.events.close();
         return outcomes;

@@ -10,7 +10,7 @@ import { errorText } from "./errors";
 /** Providers and connections are listed in three groups, by how they connect. */
 export const GROUPS = [{ id: "custom", label: "group.custom" }, { id: "subscription", label: "group.subscription" }, { id: "api_key", label: "group.apiKey" }] as const;
 export type Group = typeof GROUPS[number]["id"];
-export const groupOf = (item: { authType: "oauth" | "api_key"; custom: boolean }): Group => item.custom ? "custom" : item.authType === "oauth" ? "subscription" : "api_key";
+export const groupOf = (item: { authType: "oauth" | "api_key" | "cli"; custom: boolean }): Group => item.custom ? "custom" : item.authType === "api_key" ? "api_key" : "subscription";
 export type ProviderPreset = Omit<ProviderOption, "group">;
 export const CUSTOM: ProviderPreset = { id: "custom", name: "OpenAI / Anthropic compatible", authType: "api_key", api: "openai-completions", modelCount: 0 };
 export function ProviderPicker({ onBack, onSelect }: { onBack: () => void; onSelect: (preset: ProviderPreset) => void }) {

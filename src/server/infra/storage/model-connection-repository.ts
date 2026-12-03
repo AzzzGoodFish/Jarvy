@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ConfiguredModel, ModelConnection } from "../../../contract/models.js";
 import { ConflictError, ValidationError } from "../../shared/errors.js";
+import { CLI_APIS, cliProviderById } from "../../shared/cli-providers.js";
 import { modelApis } from "../pi/catalog.js";
 import type { CredentialRepository } from "./credential-repository.js";
 import { optionalText, requireText } from "./text.js";
 import { transaction } from "./transaction.js";
 
 export const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
-const MODEL_APIS = modelApis;
+const MODEL_APIS = new Set<string>([...modelApis, ...CLI_APIS]);
 function optionalPositive(value: unknown, label: string): number | null {
   if (value === null || value === undefined || value === "") return null;
   if (!Number.isInteger(value) || Number(value) < 1 || Number(value) > 10_000_000) throw new ValidationError(`Invalid ${label}`);
@@ -71,7 +72,7 @@ export class ModelConnectionRepository {
     const byConnection = new Map<string, ConfiguredModel[]>();
     for (const row of models) byConnection.set(row.connectionId, [...(byConnection.get(row.connectionId) ?? []), normalizeModel(JSON.parse(row.configJson))]);
     return rows.map(row => ({ id: row.id, providerName: row.providerName, displayName: row.displayName, kind: row.kind,
-      baseUrl: row.baseUrl, api: row.api, authType: row.authType, configured: row.credentialType !== null,
+      baseUrl: row.baseUrl, api: row.api, authType: row.authType, configured: row.authType === "cli" ? true : row.credentialType !== null,
       models: byConnection.get(row.id) ?? [],
       createdAt: row.createdAt, updatedAt: row.updatedAt }));
   }
@@ -81,9 +82,13 @@ export class ModelConnectionRepository {
     if (!/^[a-z0-9][a-z0-9._-]*$/.test(providerName)) throw new ValidationError("Invalid provider name");
     const displayName = requireText(input.displayName, "Connection name", 100);
     const kind = input.kind === "builtin" ? "builtin" : "custom";
-    const authType = input.authType === "oauth" ? "oauth" : "api_key";
+    const authType = input.authType === "oauth" ? "oauth" : input.authType === "cli" ? "cli" : "api_key";
     if (kind === "custom") this.checkCustomName(providerName);
-    const api = input.api === undefined ? (providerName === "openai-codex" ? "openai-codex-responses" : "openai-completions") : requireText(input.api, "API", 80);
+    const cliSpec = authType === "cli" ? cliProviderById(providerName) : undefined;
+    if (authType === "cli" && !cliSpec) throw new ValidationError("Unsupported CLI provider");
+    const api = input.api === undefined
+      ? (cliSpec?.api ?? (providerName === "openai-codex" ? "openai-codex-responses" : "openai-completions"))
+      : requireText(input.api, "API", 80);
     if (!MODEL_APIS.has(api)) throw new ValidationError("Unsupported API protocol");
     const baseUrl = input.baseUrl === undefined ? "" : modelUrl(optionalText(input.baseUrl, "Base URL", 2048));
     const key = input.apiKey === undefined ? null : requireText(input.apiKey, "API Key", 8192);
@@ -128,6 +133,7 @@ export class ModelConnectionRepository {
   saveCredential(id: string, input: Record<string, unknown>): ModelConnection | null {
     const connection = this.get(id);
     if (!connection) return null;
+    if (connection.authType === "cli") throw new ValidationError("CLI providers use the host CLI's own login");
     if (connection.authType !== "api_key") throw new ValidationError("Invalid credential type; use OAuth login");
     if (input.remove === true) this.db.prepare("DELETE FROM provider_credentials WHERE connection_id=?").run(id);
     else if (input.apiKey !== undefined) {

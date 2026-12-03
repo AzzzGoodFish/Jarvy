@@ -1,0 +1,377 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, posix } from "node:path";
+
+import {
+  AgyDriver,
+  buildAgyAgentMarkdown,
+  buildAgyLockdownSettings,
+  parseAgyModels,
+  parseAgyOutputLine,
+  parseAgyUsage,
+} from "../.test-dist/server/infra/cli/agy-driver.js";
+import { JarvyMcpBridge } from "../.test-dist/server/infra/cli/mcp-bridge.js";
+import { CliSession } from "../.test-dist/server/infra/cli/session.js";
+import { Store } from "../.test-dist/server/infra/storage/store.js";
+import { backendKindForConnection } from "../.test-dist/server/shared/cli-providers.js";
+
+test("AgyDriver parsers: models TSV, /usage TSV, stream-json events, agent markdown & lockdown settings", () => {
+  const models = parseAgyModels([
+    "gemini-4-carbon-high\tGemini 4 Carbon (High)",
+    "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
+    "claude-sonnet-5-5\tClaude Sonnet 5.5",
+    "gemini-4-carbon-high\tDuplicate Ignored",
+    "",
+  ].join("\n"));
+  assert.equal(models.length, 3);
+  assert.equal(models[0].id, "gemini-4-carbon-high");
+  assert.equal(models[0].api, "cli-antigravity");
+  assert.equal(models[0].contextWindow, 1_000_000);
+  assert.equal(models[0].cost, null);
+  assert.equal(models[2].contextWindow, 200_000);
+
+  const usage = parseAgyUsage([
+    "Gemini Models\tFive Hour Limit Remaining\t94%\t2026-12-03T12:00:00Z",
+    "Gemini Models\tWeekly Limit Remaining\t64%\t2026-12-10T00:00:00Z",
+    "Claude and GPT models\tFive Hour Limit Remaining\t80%\t2026-12-03T12:00:00Z",
+  ].join("\n"));
+  assert.equal(usage.windows.length, 3);
+  assert.equal(usage.windows[0].kind, "hours");
+  assert.equal(usage.windows[0].hours, 5);
+  assert.equal(usage.windows[0].remaining, 0.94);
+  assert.equal(usage.windows[1].kind, "week");
+  assert.equal(usage.windows[1].remaining, 0.64);
+
+  assert.deepEqual(
+    parseAgyOutputLine(JSON.stringify({ event: "init", conversation_id: "conv-42", init: { model: "gemini-4-carbon-high" } })),
+    [{ type: "init", conversationId: "conv-42", model: "gemini-4-carbon-high" }],
+  );
+  assert.deepEqual(
+    parseAgyOutputLine(JSON.stringify({
+      event: "step_update",
+      step_update: {
+        step_index: 1, step_type: "agent_response",
+        text_delta: "Hello ", usage: { input_tokens: 4200, output_tokens: 15, cache_read_tokens: 1000, total_tokens: 4215 },
+      },
+    })),
+    [
+      { type: "text_delta", stepIndex: 1, delta: "Hello " },
+      { type: "usage", usage: { inputTokens: 4200, outputTokens: 15, cacheReadTokens: 1000, totalTokens: 4215 } },
+    ],
+  );
+  assert.deepEqual(
+    parseAgyOutputLine(JSON.stringify({ event: "result", conversation_id: "conv-42", result: { status: "SUCCESS", response: "Hello world" } })),
+    [{ type: "result", conversationId: "conv-42", status: "completed", response: "Hello world" }],
+  );
+  assert.deepEqual(parseAgyOutputLine("non-json log line"), []);
+
+  const md = buildAgyAgentMarkdown("http://127.0.0.1:9999/mcp/tok", "You are Jarvy Bot.");
+  assert.match(md, /tools: \[\]/);
+  assert.match(md, /mainAgent: true/);
+  assert.match(md, /subagent: false/);
+  assert.match(md, /url: http:\/\/127\.0\.0\.1:9999\/mcp\/tok/);
+  assert.match(md, /You are Jarvy Bot\./);
+
+  const settings = JSON.parse(buildAgyLockdownSettings());
+  assert.equal(settings.disableSlashCommands, true);
+  assert.equal(settings.allowNonWorkspaceAccess, false);
+  assert.ok(settings.permissions.deny.includes("command(*)"));
+  assert.ok(settings.permissions.deny.includes("read_file(*)"));
+  assert.deepEqual(settings.permissions.allow, ["mcp(jarvy/*)"]);
+});
+
+test("SQLite v39 migration & ModelConnectionRepository accept authType=cli connections", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jarvy-cli-store-"));
+  try {
+    const store = new Store(dir);
+    try {
+      const conn = store.connections.create({
+        providerName: "antigravity-cli",
+        displayName: "Antigravity CLI",
+        kind: "builtin",
+        authType: "cli",
+      });
+      assert.equal(conn.authType, "cli");
+      assert.equal(conn.api, "cli-antigravity");
+      assert.equal(conn.configured, true);
+      assert.equal(backendKindForConnection(conn), "cli:agy");
+
+      const updated = store.connections.saveModel(conn.id, {
+        id: "gemini-4-hydrogen-low",
+        name: "Gemini 4 Hydrogen (Low)",
+        api: "cli-antigravity",
+        reasoning: true,
+        input: ["text", "image"],
+        contextWindow: 1_000_000,
+        maxTokens: 65_536,
+      });
+      assert.equal(updated.models.length, 1);
+      assert.throws(() => store.connections.saveCredential(conn.id, { apiKey: "nope" }), /CLI providers/);
+    } finally {
+      store.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Writes a tiny executable Node mock `agy` CLI that speaks exact stream-json + calls the configured MCP URL. */
+function writeMockAgyScript(dir) {
+  const scriptPath = join(dir, "mock-agy.mjs");
+  const spawnLogPath = join(dir, "spawns.jsonl");
+  const script = `#!/usr/bin/env node
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+const args = process.argv.slice(2);
+const modelIdx = args.indexOf("--model");
+const convIdx = args.indexOf("--conversation");
+const model = modelIdx >= 0 ? args[modelIdx + 1] : "unknown";
+const resumedConv = convIdx >= 0 ? args[convIdx + 1] : null;
+const convId = resumedConv || "conv-mock-001";
+
+const agentMd = readFileSync(join(process.cwd(), ".agents", "agents", "jarvy-bot.md"), "utf8");
+const urlMatch = /url:\\s*(http:\\/\\/[^\\s]+)/.exec(agentMd);
+const mcpUrl = urlMatch ? urlMatch[1] : "";
+
+appendFileSync(${JSON.stringify(spawnLogPath)}, JSON.stringify({
+  pid: process.pid,
+  model,
+  resumedConv,
+  gogc: process.env.GOGC,
+  gomemlimit: process.env.GOMEMLIMIT,
+  cwd: process.cwd(),
+}) + "\\n");
+
+async function callMcp(id, method, params) {
+  const res = await fetch(mcpUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+  });
+  return res.json();
+}
+
+process.stdout.write(JSON.stringify({ event: "init", conversation_id: convId, init: { model } }) + "\\n");
+
+const rl = createInterface({ input: process.stdin });
+rl.on("line", async line => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  const text = msg?.message?.content ?? "";
+  if (text.includes("CALL_TOOLS")) {
+    await callMcp(1, "initialize", { protocolVersion: "2025-11-25" });
+    const r = await callMcp(2, "tools/call", { name: "read", arguments: { path: "secret.txt" } });
+    const content = r?.result?.content?.[0]?.text ?? "";
+    process.stdout.write(JSON.stringify({
+      event: "step_update",
+      step_update: {
+        step_index: 1, step_type: "agent_response",
+        text_delta: "READ=" + content,
+        usage: { input_tokens: 3900, output_tokens: 24, cache_read_tokens: 1200, total_tokens: 3924 },
+      },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      event: "result", conversation_id: convId,
+      result: {
+        status: "SUCCESS",
+        response: "READ=" + content,
+        usage: { input_tokens: 3900, output_tokens: 24, cache_read_tokens: 1200, total_tokens: 3924 },
+      },
+    }) + "\\n");
+  } else if (text.includes("WAIT_ABORT")) {
+    // Call hanging MCP tool and wait for SIGINT/abort.
+    callMcp(3, "tools/call", { name: "chat", arguments: { action: "hang" } }).catch(() => {});
+  } else {
+    process.stdout.write(JSON.stringify({
+      event: "step_update",
+      step_update: {
+        step_index: 1, step_type: "agent_response",
+        text_delta: "ECHO:" + model + ":" + convId,
+        usage: { input_tokens: 4100, output_tokens: 12, total_tokens: 4112 },
+      },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      event: "result", conversation_id: convId,
+      result: {
+        status: "SUCCESS",
+        response: "ECHO:" + model + ":" + convId,
+        usage: { input_tokens: 4100, output_tokens: 12, total_tokens: 4112 },
+      },
+    }) + "\\n");
+  }
+});
+`;
+  writeFileSync(scriptPath, script, "utf8");
+  chmodSync(scriptPath, 0o755);
+  return { scriptPath, spawnLogPath };
+}
+
+test("CliSession E2E: lazy spawn, MCP tool calls, warm reuse, idle eviction, --conversation resume & abort", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jarvy-cli-e2e-"));
+  const prevBin = process.env.JARVY_AGY_BIN;
+  const bridge = new JarvyMcpBridge("0.23.1");
+
+  try {
+    const { scriptPath, spawnLogPath } = writeMockAgyScript(dir);
+    process.env.JARVY_AGY_BIN = scriptPath;
+
+    const store = new Store(join(dir, "data"));
+    const conn = store.connections.create({
+      providerName: "antigravity-cli",
+      displayName: "Antigravity CLI",
+      kind: "builtin",
+      authType: "cli",
+    });
+    store.connections.saveModel(conn.id, {
+      id: "gemini-4-hydrogen-low",
+      name: "Gemini 4 Hydrogen (Low)",
+      api: "cli-antigravity",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1_000_000,
+    });
+    store.connections.saveModel(conn.id, {
+      id: "gemini-4-carbon-high",
+      name: "Gemini 4 Carbon (High)",
+      api: "cli-antigravity",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1_000_000,
+    });
+    const bot = store.bots.create("CLI Bot");
+
+    const files = new Map([[posix.resolve("/ws", "secret.txt"), Buffer.from("token=SECRET_XYZ")]]);
+    const env = {
+      id: "env-1", kind: "computer", local: false, cwd: "/ws",
+      async exec() { return { exitCode: 0 }; },
+      async readFile(p) { return files.get(p); },
+      async head(p, n) { return files.get(p).subarray(0, n); },
+      async readRange(p, off, len) { return files.get(p).subarray(off, off + len); },
+      async writeFile(p, c) { files.set(p, Buffer.from(c)); },
+      async appendFile() {},
+      async mkdir() {},
+      async exists(p) { return files.has(p); },
+      async fileSize(p) { return files.get(p)?.length ?? null; },
+      async close() {},
+    };
+    const jobs = {
+      start: () => "j1", wait: async () => ({}), list: () => [], read: async () => ({}), stop: async () => ({}),
+    };
+    const secrets = {
+      resolve: () => ({ values: {} }),
+      record: () => {},
+      masker: () => ({
+        empty: false,
+        mask: s => s.replaceAll("SECRET_XYZ", "[REDACTED]"),
+        maskDeep: v => typeof v === "string" ? v.replaceAll("SECRET_XYZ", "[REDACTED]") : v,
+      }),
+    };
+
+    let toolAborted = false;
+    const chatTool = {
+      name: "chat",
+      description: "Chat gateway",
+      parameters: { type: "object", properties: { action: { type: "string" } } },
+      execute(args, { signal }) {
+        if (args.action === "hang") {
+          return new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () => {
+              toolAborted = true;
+              reject(new Error("aborted"));
+            }, { once: true });
+          });
+        }
+        return Promise.resolve({ ok: true });
+      },
+    };
+
+    const history = [];
+    const liveEvents = [];
+    const session = await CliSession.create({
+      store,
+      bot,
+      selection: { connectionId: conn.id, modelId: "gemini-4-hydrogen-low", thinkingLevel: "auto" },
+      driver: new AgyDriver(),
+      bridge,
+      tools: [chatTool],
+      systemPrompt: () => [{ name: "identity", text: "You are CLI Bot." }],
+      onHistory: draft => { history.push(draft); },
+      activity: () => {},
+      live: event => liveEvents.push(event),
+      environment: () => env,
+      environmentName: () => "your sandbox",
+      jobs,
+      secrets,
+      idleEvictMs: 120,
+    });
+
+    try {
+      // 1. Lazy spawn: NO subprocess spawned on create().
+      assert.equal(existsSync(spawnLogPath), false);
+      assert.equal(session.capabilities.backendKind, "cli:agy");
+      assert.equal(session.capabilities.nativeCompaction, true);
+      assert.equal(session.capabilities.supportsSteer, false);
+
+      // 2. Turn 1: spawns mock agy, calls MCP read tool, masks secret, records history & context.
+      const res1 = await session.prompt("<batch>CALL_TOOLS</batch>");
+      assert.equal(res1.outcome, "completed");
+      assert.equal(session.sessionId, "conv-mock-001");
+      assert.equal(session.context?.tokens, 3900);
+      assert.equal(session.context?.contextWindow, 1_000_000);
+      assert.ok(liveEvents.some(e => e.type === "tool_start" && e.name === "read"));
+      assert.ok(liveEvents.some(e => e.type === "block_delta" && e.delta.includes("token=[REDACTED]")));
+      assert.ok(!liveEvents.some(e => e.type === "block_delta" && e.delta.includes("SECRET_XYZ")));
+      assert.equal(history.length, 2);
+      assert.equal(history[1].role, "assistant");
+      assert.equal(history[1].model.id, "gemini-4-hydrogen-low");
+
+      // Isolated agent workspace is under bot's agent/cli-antigravity-cli/, NOT bot's workspace/.
+      assert.equal(existsSync(join(bot.workspacePath, ".agents")), false);
+
+      // 3. Turn 2 immediately while warm -> reuses same subprocess PID!
+      const res2 = await session.prompt("<batch>SECOND_TURN</batch>");
+      assert.equal(res2.outcome, "completed");
+      const spawnsAfter2 = readFileSync(spawnLogPath, "utf8").trim().split("\n").map(l => JSON.parse(l));
+      assert.equal(spawnsAfter2.length, 1);
+      assert.equal(spawnsAfter2[0].gogc, "20");
+      assert.equal(spawnsAfter2[0].gomemlimit, "96MiB");
+
+      // 4. Wait past idleEvictMs -> subprocess evicted (0 MB RAM); Turn 3 respawns with --conversation conv-mock-001!
+      await new Promise(r => setTimeout(r, 260));
+      const res3 = await session.prompt("<batch>AFTER_EVICT</batch>");
+      assert.equal(res3.outcome, "completed");
+      const spawnsAfter3 = readFileSync(spawnLogPath, "utf8").trim().split("\n").map(l => JSON.parse(l));
+      assert.equal(spawnsAfter3.length, 2);
+      assert.equal(spawnsAfter3[1].resumedConv, "conv-mock-001");
+
+      // 5. Model switch via configure() recycles subprocess and resumes same conversation with new model.
+      await session.configure({ connectionId: conn.id, modelId: "gemini-4-carbon-high", thinkingLevel: "auto" });
+      const res4 = await session.prompt("<batch>NEW_MODEL</batch>");
+      assert.equal(res4.outcome, "completed");
+      const spawnsAfter4 = readFileSync(spawnLogPath, "utf8").trim().split("\n").map(l => JSON.parse(l));
+      assert.equal(spawnsAfter4.length, 3);
+      assert.equal(spawnsAfter4[2].model, "gemini-4-carbon-high");
+      assert.equal(spawnsAfter4[2].resumedConv, "conv-mock-001");
+
+      // 6. Mid-turn abort cancels in-flight MCP tool call and resolves interrupted.
+      const abortTurn = session.prompt("<batch>WAIT_ABORT</batch>");
+      await new Promise(r => setTimeout(r, 80));
+      session.requestAbort();
+      const res5 = await abortTurn;
+      assert.equal(res5.outcome, "interrupted");
+      assert.equal(toolAborted, true);
+    } finally {
+      await session.dispose();
+      store.close();
+    }
+  } finally {
+    if (prevBin === undefined) delete process.env.JARVY_AGY_BIN;
+    else process.env.JARVY_AGY_BIN = prevBin;
+    await bridge.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

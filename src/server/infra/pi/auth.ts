@@ -27,6 +27,8 @@ export class CredentialLogins {
   }
   start(id: string): LoginState {
     const connection = this.connection(id);
+    if (connection.authType === "cli") throw new RuntimeFault("runtime_failed", "CLI providers authenticate via the host CLI rather than OAuth login.", 400);
+    const authType = connection.authType;
     if (this.flows.get(id)?.state.phase === "running") return this.status(id);
     const flow: LoginFlow = { state: { phase: "running" }, controller: new AbortController(), task: Promise.resolve() };
     this.flows.set(id, flow);
@@ -34,7 +36,7 @@ export class CredentialLogins {
       try {
         const scoped = new ConnectionCredentials(this.store.credentials, this.credentials, this.store.account.userMemberId(), id, connection.providerName);
         const runtime = await createRuntime({ credentials: scoped, modelsPath: null, allowModelNetwork: false, refreshOnCreate: false, signal: flow.controller.signal });
-        await runtime.login(connection.providerName, connection.authType, {
+        await runtime.login(connection.providerName, authType, {
           signal: flow.controller.signal,
           notify: event => { flow.state.event = event; },
           prompt: prompt => this.prompt(flow, prompt),

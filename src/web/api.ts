@@ -318,7 +318,7 @@ export const api = {
   autoconfigModel: (input: { modelId: string; api: string; choice?: { provider: string; modelId: string } }) => request<AutoconfigResult>("/model-autoconfig", { method: "POST", body: body(input) }),
   discoverModels: (input: { connectionId?: string; baseUrl: string; api: string; apiKey?: string }) => request<{ models: ConfiguredModel[] }>("/model-discovery", { method: "POST", body: body(input) }),
   modelConnections: () => request<{ connections: ModelConnection[] }>("/model-connections"),
-  createModelConnection: (input: { providerName: string; displayName: string; kind: "builtin" | "custom"; authType: "api_key" | "oauth"; baseUrl?: string; api?: string; apiKey?: string }) => request<ModelConnection>("/model-connections", { method: "POST", body: body(input) }),
+  createModelConnection: (input: { providerName: string; displayName: string; kind: "builtin" | "custom"; authType: "api_key" | "oauth" | "cli"; baseUrl?: string; api?: string; apiKey?: string }) => request<ModelConnection>("/model-connections", { method: "POST", body: body(input) }),
   updateModelConnection: (id: string, input: { providerName?: string; displayName: string; baseUrl: string; api: string }) => request<ModelConnection>(`/model-connections/${id}`, { method: "PUT", body: body(input) }),
   deleteModelConnection: (id: string) => request<{ ok: boolean }>(`/model-connections/${id}`, { method: "DELETE" }),
   saveModelCredential: (id: string, apiKey?: string, remove = false) => request<ModelConnection>(`/model-connections/${id}/credential`, { method: "PUT", body: body({ apiKey, remove }) }),
