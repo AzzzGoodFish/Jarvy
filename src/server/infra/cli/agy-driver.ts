@@ -64,26 +64,82 @@ export function estimateAgyContextWindow(modelId: string): number {
   return 1_000_000;
 }
 
-/** Parses `agy models` TSV output (`slug\tDisplay Name`) into Jarvy `ConfiguredModel[]`. */
+type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
+const EFFORT_SUFFIX_RE = /^(.+)-(low|medium|high|xhigh|max)$/;
+const DISPLAY_EFFORT_RE = /\s*\((?:Low|Medium|High|XHigh|Max)\)\s*$/i;
+
+/** Parses `agy models` output (`slug\tDisplay Name`) into Jarvy `ConfiguredModel[]`, folding multi-effort
+ * variants (e.g. `gemini-4-neon-{low,medium,high,xhigh}`) into a single model with `thinkingLevelMap`. */
 export function parseAgyModels(stdout: string): ConfiguredModel[] {
-  const models: ConfiguredModel[] = [];
+  const rawEntries: Array<{ slug: string; name: string }> = [];
   const seen = new Set<string>();
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
-    const parts = line.split("\t");
+    const parts = line.includes("\t") ? line.split("\t") : line.split(/\s{2,}/);
     const slug = parts[0]?.trim() ?? "";
     if (!slug || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(slug) || slug.toLowerCase() === "id" || slug.toLowerCase() === "model") continue;
     if (seen.has(slug)) continue;
     seen.add(slug);
-    const name = parts[1]?.trim() || slug;
+    rawEntries.push({ slug, name: parts[1]?.trim() || slug });
+  }
+
+  const groups = new Map<string, { baseName: string; variants: Map<EffortLevel, string> }>();
+  for (const entry of rawEntries) {
+    const match = EFFORT_SUFFIX_RE.exec(entry.slug);
+    if (!match) continue;
+    const baseId = match[1]!;
+    const effort = match[2] as EffortLevel;
+    let group = groups.get(baseId);
+    if (!group) {
+      const stripped = entry.name.replace(DISPLAY_EFFORT_RE, "").trim();
+      group = { baseName: stripped || baseId, variants: new Map() };
+      groups.set(baseId, group);
+    }
+    group.variants.set(effort, entry.slug);
+  }
+
+  const models: ConfiguredModel[] = [];
+  const emittedBases = new Set<string>();
+  for (const entry of rawEntries) {
+    const match = EFFORT_SUFFIX_RE.exec(entry.slug);
+    const baseId = match?.[1];
+    const group = baseId ? groups.get(baseId) : undefined;
+    if (baseId && group && group.variants.size >= 2) {
+      if (emittedBases.has(baseId)) continue;
+      emittedBases.add(baseId);
+      const thinkingLevelMap: Record<string, string | null> = {
+        off: null,
+        minimal: null,
+        low: group.variants.get("low") ?? null,
+        medium: group.variants.get("medium") ?? null,
+        high: group.variants.get("high") ?? null,
+        xhigh: group.variants.get("xhigh") ?? null,
+        max: group.variants.get("max") ?? null,
+      };
+      models.push({
+        id: baseId,
+        name: group.baseName,
+        api: "cli-antigravity",
+        reasoning: true,
+        input: ["text", "image"],
+        contextWindow: estimateAgyContextWindow(baseId),
+        maxTokens: 65_536,
+        thinkingFormat: "",
+        thinkingLevelMap,
+        compat: {},
+        cost: null,
+      });
+      continue;
+    }
+
     models.push({
-      id: slug,
-      name,
+      id: entry.slug,
+      name: entry.name,
       api: "cli-antigravity",
-      reasoning: true,
+      reasoning: false,
       input: ["text", "image"],
-      contextWindow: estimateAgyContextWindow(slug),
+      contextWindow: estimateAgyContextWindow(entry.slug),
       maxTokens: 65_536,
       thinkingFormat: "",
       thinkingLevelMap: {},

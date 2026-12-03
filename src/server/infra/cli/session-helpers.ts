@@ -1,9 +1,44 @@
 import type { ChildProcess } from "node:child_process";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { ConfiguredModel } from "../../../contract/models.js";
 import type { HistoryContent, HistoryDraft, JsonValue } from "../../shared/history.js";
 import type { PromptResult } from "../../shared/session.js";
 import type { CliUsage } from "./driver.js";
+
+const ORDERED_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+/** Resolves a Bot's `(ConfiguredModel, thinkingLevel)` selection to the concrete CLI `--model` slug.
+ * When `thinkingLevelMap` maps effort levels to concrete slugs (e.g. `low -> gemini-4-neon-low`), clamps to the
+ * nearest supported level and returns its mapped slug; otherwise passes `configured.id` directly for compatibility. */
+export function resolveEffectiveCliModel(
+  configured: Pick<ConfiguredModel, "id" | "reasoning" | "thinkingLevelMap">,
+  requestedLevel: string,
+): { modelId: string; thinkingLevel: string } {
+  const map = configured.thinkingLevelMap ?? {};
+  const supported = ORDERED_THINKING_LEVELS.filter(level => typeof map[level] === "string" && map[level]!.trim().length > 0);
+  if (!supported.length) {
+    return { modelId: configured.id, thinkingLevel: configured.reasoning ? requestedLevel : "off" };
+  }
+  const desired = requestedLevel === "auto" ? "medium" : requestedLevel;
+  const direct = map[desired];
+  if (typeof direct === "string" && direct.trim().length > 0) {
+    return { modelId: direct.trim(), thinkingLevel: desired };
+  }
+  const desiredIdx = ORDERED_THINKING_LEVELS.indexOf(desired as typeof ORDERED_THINKING_LEVELS[number]);
+  let best = supported[0]!;
+  if (desiredIdx >= 0) {
+    let bestDist = Infinity;
+    for (const candidate of supported) {
+      const dist = Math.abs(ORDERED_THINKING_LEVELS.indexOf(candidate) - desiredIdx);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = candidate;
+      }
+    }
+  }
+  return { modelId: map[best]!.trim(), thinkingLevel: best };
+}
 
 export interface PersistedCliSession {
   conversationId: string | null;
