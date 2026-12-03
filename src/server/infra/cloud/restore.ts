@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { CloudStorageConfig } from "../../shared/cloud-storage.js";
 import { DATABASE_FILENAME } from "../storage/store.js";
 import { keyDirectory } from "../vault/master-key.js";
-import { decryptEnvelope, isSafeCloudId, openVaultMeta, type CloudVaultMeta } from "./crypto.js";
+import { decryptEnvelope, decryptFileEnvelope, hashFileSha256, isSafeCloudId, openVaultMeta, type CloudVaultMeta } from "./crypto.js";
 import { S3Client } from "./s3-client.js";
 import { restoreWorkspaceDown } from "./workspace-sync.js";
 
@@ -40,6 +40,67 @@ export interface LocalSyncMarker {
 }
 
 const SAFE_SESSION_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
+const STALE_TEMP_FILE_RE = /^(?:\.cloud-(?:db|hist)-.*\.sqlite|.*\.(?:restore|enc)\.part)$/;
+
+/** Removes leftover `.cloud-*.sqlite` / `*.restore.part` / `*.enc.part` temp files left behind by interrupted syncs or restores. */
+export async function cleanupStaleCloudTempFiles(dataDir: string): Promise<void> {
+  const cleanDir = async (dir: string) => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isFile() || !STALE_TEMP_FILE_RE.test(entry.name)) continue;
+      await rm(join(dir, entry.name), { force: true }).catch(() => {});
+    }
+  };
+  await cleanDir(dataDir);
+  const botsDir = join(dataDir, "bots");
+  const bots = await readdir(botsDir, { withFileTypes: true }).catch(() => []);
+  for (const bot of bots) {
+    if (bot.isDirectory()) await cleanDir(join(botsDir, bot.name));
+  }
+}
+
+async function hasNonEmptyWal(dbPath: string): Promise<boolean> {
+  const info = await stat(`${dbPath}-wal`).catch(() => null);
+  return Boolean(info && info.size > 0);
+}
+
+async function localFileMatchesSha256(filePath: string, expected?: string, checkWal = false): Promise<boolean> {
+  if (!expected || !existsSync(filePath)) return false;
+  if (checkWal && await hasNonEmptyWal(filePath)) return false;
+  const actual = await hashFileSha256(filePath).catch(() => "");
+  return actual === expected;
+}
+
+/** Streams a cloud object to a temp file, decrypts & gunzips it in streaming fashion, then atomically replaces `targetPath`. */
+async function restoreEncryptedSqliteFile(options: {
+  s3: S3Client;
+  key: Buffer;
+  objectKey: string;
+  targetPath: string;
+  expectedHash?: string;
+  required?: boolean;
+}): Promise<boolean> {
+  const { s3, key, objectKey, targetPath, expectedHash, required } = options;
+  if (await localFileMatchesSha256(targetPath, expectedHash, true)) return false;
+  await mkdir(dirname(targetPath), { recursive: true, mode: 0o700 });
+  const encPart = `${targetPath}.enc.part`;
+  const plainPart = `${targetPath}.restore.part`;
+  try {
+    const downloaded = await s3.getToFile(objectKey, encPart);
+    if (!downloaded) {
+      if (required) throw new Error(`Cloud database snapshot missing: ${objectKey}`);
+      return false;
+    }
+    await decryptFileEnvelope(encPart, plainPart, key, objectKey);
+    await rm(`${targetPath}-wal`, { force: true }).catch(() => {});
+    await rm(`${targetPath}-shm`, { force: true }).catch(() => {});
+    await rename(plainPart, targetPath);
+    return true;
+  } finally {
+    await rm(encPart, { force: true }).catch(() => {});
+    await rm(plainPart, { force: true }).catch(() => {});
+  }
+}
 
 /** Restores `<config>/jarvy/<installationId>.key` from `meta/master-key.enc` if absent locally. */
 export async function restoreMasterKeyFile(
@@ -77,37 +138,34 @@ export async function applyCloudStateToDisk(options: {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
 
   if (cloudState.dbKey) {
-    const dbObj = await s3.get(cloudState.dbKey);
-    if (!dbObj) throw new Error(`Cloud database snapshot missing: ${cloudState.dbKey}`);
-    const plain = decryptEnvelope(dbObj.body, key, cloudState.dbKey);
-    const target = join(dataDir, DATABASE_FILENAME);
-    const part = `${target}.restore.part`;
-    await writeFile(part, plain, { mode: 0o600 });
-    await rm(`${target}-wal`, { force: true }).catch(() => {});
-    await rm(`${target}-shm`, { force: true }).catch(() => {});
-    await rename(part, target);
+    await restoreEncryptedSqliteFile({
+      s3,
+      key,
+      objectKey: cloudState.dbKey,
+      targetPath: join(dataDir, DATABASE_FILENAME),
+      expectedHash: cloudState.dbHash,
+      required: true,
+    });
   }
 
   for (const [botId, botState] of Object.entries(cloudState.bots)) {
     if (!isSafeCloudId(botId)) continue;
     const botDir = join(dataDir, "bots", botId);
     if (botState.historyKey) {
-      const res = await s3.get(botState.historyKey);
-      if (res) {
-        const histTarget = join(botDir, "history.db");
-        await mkdir(dirname(histTarget), { recursive: true, mode: 0o700 });
-        const part = `${histTarget}.restore.part`;
-        await writeFile(part, decryptEnvelope(res.body, key, botState.historyKey), { mode: 0o600 });
-        await rm(`${histTarget}-wal`, { force: true }).catch(() => {});
-        await rm(`${histTarget}-shm`, { force: true }).catch(() => {});
-        await rename(part, histTarget);
-      }
+      await restoreEncryptedSqliteFile({
+        s3,
+        key,
+        objectKey: botState.historyKey,
+        targetPath: join(botDir, "history.db"),
+        expectedHash: botState.historyHash,
+      });
     }
     for (const [filename, meta] of Object.entries(botState.sessions ?? {})) {
       if (!SAFE_SESSION_FILENAME_RE.test(filename) || filename === "." || filename === ".." || filename.includes("..")) continue;
+      const dest = join(botDir, "agent", "pi", "sessions", filename);
+      if (await localFileMatchesSha256(dest, meta.sha256)) continue;
       const res = await s3.get(meta.key);
       if (!res) continue;
-      const dest = join(botDir, "agent", "pi", "sessions", filename);
       await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
       await writeFile(dest, decryptEnvelope(res.body, key, meta.key), { mode: 0o600 });
     }

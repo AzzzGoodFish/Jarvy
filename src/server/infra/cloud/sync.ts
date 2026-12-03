@@ -13,7 +13,7 @@ import {
 } from "./crypto.js";
 import { CloudLease } from "./lease.js";
 import {
-  applyCloudStateToDisk, LOCAL_SYNC_MARKER, restoreFromCloud, restoreMasterKeyFile,
+  applyCloudStateToDisk, cleanupStaleCloudTempFiles, LOCAL_SYNC_MARKER, restoreFromCloud, restoreMasterKeyFile,
   type CloudBotState, type CloudManifestState, type LocalSyncMarker,
 } from "./restore.js";
 import { S3Client } from "./s3-client.js";
@@ -81,6 +81,7 @@ export class CloudSync {
 
   /** Runs BEFORE `Store` opens: acquires fencing lease, verifies recovery key, and restores newer cloud state if needed. */
   async prepareBeforeOpen(): Promise<{ restored: boolean; epoch: number }> {
+    await cleanupStaleCloudTempFiles(this.dataDir);
     const lease = await this.lease.acquire(Boolean(this.config.takeover));
     this.state.epoch = lease.epoch;
     this.log(`acquired lease epoch ${lease.epoch} on s3://${this.config.bucket}/${this.prefix}`);
