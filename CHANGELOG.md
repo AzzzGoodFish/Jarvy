@@ -2,6 +2,19 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.24.1 — 2026-12-03
+
+The database stays at v39 when upgrading from 0.24.0. A server restart ends open terminal sessions.
+
+### Improved
+
+- **Antigravity CLI model & thinking-level separation.** `parseAgyModels()` now folds multi-effort slug variants (`-low`, `-medium`, `-high`, `-xhigh`, `-max`) into single clean model entries with exact `thinkingLevelMap` mappings (e.g., `Gemini 4 Neon` with `Low / Medium / High / XHigh`, `Claude Opus 5.5` with `Low / Medium / High`), while `CliSession` resolves `(modelId, thinkingLevel)` back to the concrete `agy --model` slug at runtime and remains backward-compatible with previously saved raw slugs.
+- **`Agent CLI` settings UI polish.** Renames the CLI provider category and badge to **Agent CLI** (EN & ZH) and fixes vertical midline alignment between the panel header title and status badge.
+
+### Fixed
+
+- **Systemd `$HOME` fallback for Go-based CLIs.** `AgyDriver` now populates `HOME: process.env.HOME || os.homedir()` in subprocess environments so systemd services without an explicit `HOME=` variable find the CLI's login credentials cleanly, and summarizes verbose Go stack traces into concise single-line probe errors.
+
 ## 0.24.0 — 2026-12-03
 
 The database upgrades to v39 (extending `provider_connections.auth_type` to allow `'cli'`). Upgrading from 0.23.x is automatic; a server restart ends open terminal sessions.
