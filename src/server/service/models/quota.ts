@@ -4,6 +4,7 @@ import type { CredentialCoordinator } from "../../infra/credentials/coordinator.
 import { ConnectionCredentials } from "../../infra/pi/credentials.js";
 import { createRuntime } from "../../infra/pi/providers.js";
 import { checkOnRequest, quotaCheck, quotaFromReply, quotaPage, QuotaHttpError, type QuotaReading } from "../../infra/pi/quota/index.js";
+import { cliDriverById } from "../../infra/cli/registry.js";
 import { RuntimeFault } from "../../shared/runtime.js";
 
 /** A check this recent is shown again instead of asking the provider. */
@@ -25,7 +26,17 @@ export class ConnectionQuotas {
   async get(id: string, refresh = false): Promise<ConnectionQuota> {
     const connection = this.store.connections.get(id);
     if (!connection) throw new RuntimeFault("connection_missing", "Connection not found", 404);
-    const entry = this.entry(id), check = quotaCheck(connection.providerName);
+    const entry = this.entry(id);
+    const cliDriver = connection.authType === "cli" ? cliDriverById(connection.providerName) : undefined;
+    if (connection.authType === "cli") {
+      if (!cliDriver?.checkQuota) return { state: "none", windows: [] };
+      const now = Date.now();
+      const due = refresh || (!(entry.at && now - entry.at < FRESH_MS) && !(entry.holdUntil && now < entry.holdUntil));
+      if (due || entry.pending) await this.run(connection, entry);
+      if (!entry.reading && !entry.error) return { state: "unchecked", windows: [] };
+      return this.view(entry);
+    }
+    const check = quotaCheck(connection.providerName);
     if (connection.authType !== "oauth" || !connection.configured) return { state: "none", windows: [] };
     if (!check) return entry.reading ? this.view(entry) : { state: "none", windows: [], ...(quotaPage(connection.providerName) ? { link: quotaPage(connection.providerName) } : {}) };
     const now = Date.now();
@@ -69,6 +80,11 @@ export class ConnectionQuotas {
   /** Reads with the connection's credential, refreshed first when it is about to expire (and saved, as a Bot's
    * request would save it). No caller's cancelling stops it: others may be waiting for the same check. */
   private async read(connection: ModelConnection): Promise<QuotaReading> {
+    if (connection.authType === "cli") {
+      const driver = cliDriverById(connection.providerName);
+      if (!driver?.checkQuota) throw new RuntimeFault("runtime_failed", "Quota check is not supported for this CLI provider.", 400);
+      return driver.checkQuota(new AbortController().signal);
+    }
     const check = quotaCheck(connection.providerName)!;
     const scoped = new ConnectionCredentials(this.store.credentials, this.credentials, this.store.account.userMemberId(), connection.id, connection.providerName);
     const runtime = await createRuntime({ credentials: scoped, modelsPath: null, allowModelNetwork: false, refreshOnCreate: false });

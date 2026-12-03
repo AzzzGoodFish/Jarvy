@@ -15,8 +15,10 @@ import { ChatError } from "../../shared/chat.js";
 import type { ChatService } from "../chat/service.js";
 import type { ChatFiles } from "../chat/files.js";
 import type { CredentialCoordinator } from "../../infra/credentials/coordinator.js";
-import { PiSession, type SessionFactory } from "../../infra/pi/session.js";
+import type { SessionFactory } from "../../infra/pi/session.js";
+import type { JarvyMcpBridge } from "../../infra/cli/mcp-bridge.js";
 import type { ModelCatalog } from "../../infra/pi/catalog.js";
+import { cleanBotCliSessions, createBotSession } from "./session-factory.js";
 import type { CloudSync } from "../../infra/cloud/sync.js";
 import { BotEnvironments, type Moved } from "./environments.js";
 import { ComputePool } from "./compute-pool.js";
@@ -66,7 +68,7 @@ export interface BotDependencies {
   catalog: ModelCatalog;
   /** Optional S3 cloud sync engine for direct compute-node workspace sync (A107, A108). */
   cloud?: CloudSync | null;
-  changed: (botId: string) => void; factory?: SessionFactory;
+  changed: (botId: string) => void; factory?: SessionFactory; mcpBridge?: JarvyMcpBridge;
   /** Bots were created, renamed or deleted by the agent Bot (A48): the owner's page reloads them. */
   listChanged?: () => void;
   /** Where Jarvy listens, for the links of published ports (A74); null until it does. */
@@ -132,7 +134,7 @@ export class BotService {
     let runtime!: AgentRuntime;
     const inbox = new BotInbox(id, store.runtime, chats, files, store.tasks, () => jobs.running(), () => runtime.contextUsage());
     runtime = new AgentRuntime(inbox, (setup, model, reference, activity, shouldEndTurn) =>
-      (this.deps.factory ?? PiSession.create)({ store, bot: record, selection: model.selection, reference, credentials,
+      createBotSession(model.backendKind, { store, bot: record, selection: model.selection, reference, credentials,
         tools: setup.tools, systemPrompt: () => botPromptParts(setup, skills), onHistory: setup.onHistory, activity, live: event => live.event(event),
         environment: () => this.environments.current(id, record.workspacePath), environmentName: () => this.environments.here(id, record.workspacePath).name,
         jobs, secrets: this.deps.secrets.forBot(id), catalog: this.deps.catalog, onReply: this.deps.onReply, shouldEndTurn,
@@ -141,7 +143,7 @@ export class BotService {
           // What it was doing in its threads may be out of the conversation too: they come with its next batch (A73).
           const to = chats.member(id);
           if (to) this.deps.deliveries.notify({ to, kind: "followed", reason: "compaction", actorId: null, payloads: [null] });
-        } }), () => this.stopBotJobs(id, jobs), (continued, continues) => {
+        } }, { factory: this.deps.factory, mcpBridge: this.deps.mcpBridge }), () => this.stopBotJobs(id, jobs), (continued, continues) => {
           // Commit A67 + A73 + optional durable continue wake-up in one SQLite transaction before session disposal (A99).
           const to = chats.member(id), now = Date.now(), entries: InboxEntry[] = [];
           if (to) {
@@ -461,7 +463,10 @@ export class BotService {
     this.ports.changed();
     // Its DMs went with it, and the files of their messages go now (A66).
     await this.deps.chats.attachments.clean();
-    if (!keepFiles) await rm(dirname(workspacePath), { recursive: true, force: true });
+    if (!keepFiles) {
+      await cleanBotCliSessions(workspacePath);
+      await rm(dirname(workspacePath), { recursive: true, force: true });
+    }
   }
   private async stopBotJobs(id: string, jobs: BotJobs): Promise<void> {
     const shutdown = this.closed;

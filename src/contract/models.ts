@@ -5,7 +5,7 @@ export const BOT_MOODS = ["normal", "happy", "sad", "angry", "dizzy"] as const;
 export type BotColor = typeof BOT_COLORS[number];
 export type BotMood = typeof BOT_MOODS[number];
 export interface ConfiguredModel { api?: string; /** The address its catalog entry gives, kept with it (A62); the connection's own address comes first. */ baseUrl?: string; headerNames?: string[]; id: string; name: string; reasoning: boolean; input: ("text" | "image")[]; contextWindow: number | null; maxTokens: number | null; thinkingFormat: string; thinkingLevelMap: Record<string, string | null>; compat: Record<string, unknown>; cost: { input: number; output: number; cacheRead: number; cacheWrite: number } | null; }
-export interface ModelConnection { id: string; providerName: string; displayName: string; kind: "builtin" | "custom"; baseUrl: string; api: string; authType: "api_key" | "oauth"; configured: boolean; models: ConfiguredModel[]; createdAt: number; updatedAt: number; }
+export interface ModelConnection { id: string; providerName: string; displayName: string; kind: "builtin" | "custom"; baseUrl: string; api: string; authType: "api_key" | "oauth" | "cli"; configured: boolean; models: ConfiguredModel[]; createdAt: number; updatedAt: number; }
 
 /** What resetting a built-in connection's models to the catalog does (A62): the saved models it sets to their catalog
  * entries, and the ones it removes (not in the catalog), with the Bots that will need another model. */
@@ -22,7 +22,15 @@ export type AutoconfigResult =
 /** A model as the page sends it: `headerUpdates` sets (a string) or removes (null) request headers; values are never read back. */
 export type ModelInput = ConfiguredModel & { headerUpdates?: Record<string, string | null> };
 /** A provider the owner can connect, with how it logs in and its default protocol. */
-export interface ProviderOption { id: string; name: string; authType: "oauth" | "api_key"; api: string; modelCount: number; }
+export interface ProviderOption { id: string; name: string; authType: "oauth" | "api_key" | "cli"; api: string; modelCount: number; }
+/** Live availability & login probe for a CLI-backed provider connection. */
+export interface CliBackendStatus {
+  available: boolean;
+  authenticated: boolean;
+  binary: string;
+  version?: string;
+  detail?: string;
+}
 /** A model a Bot can be given, per connection, with the thinking levels it takes. */
 export interface BotModelGroup { id: string; name: string; models: { id: string; name: string; thinking: { levels: string[] }; thinkingLevelMap: Record<string, string | null> }[]; }
 /** A subscription login in progress (OAuth): what to show the owner next. */
@@ -60,4 +68,4 @@ export interface ConnectionQuota {
 }
 /** The subscription providers a connection's page shows usage for (A94): the ones Jarvy checks, and `openai`, whose
  * replies may carry it and which otherwise links its own page. */
-export const QUOTA_PROVIDERS: readonly string[] = ["kimi-coding", "openai-codex", "github-copilot", "openrouter", "anthropic", "openai"];
+export const QUOTA_PROVIDERS: readonly string[] = ["kimi-coding", "openai-codex", "github-copilot", "openrouter", "anthropic", "openai", "antigravity-cli"];

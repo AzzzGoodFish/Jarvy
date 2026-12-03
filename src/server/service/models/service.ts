@@ -1,7 +1,9 @@
 import type { Store } from "../../infra/storage/store.js";
-import type { BotModelGroup, ConfiguredModel, ModelConnection, ModelResetPlan } from "../../../contract/models.js";
+import type { BotModelGroup, CliBackendStatus, ConfiguredModel, ModelConnection, ModelResetPlan } from "../../../contract/models.js";
+import { cliProviderOptions } from "../../shared/cli-providers.js";
 import { RuntimeFault } from "../../shared/runtime.js";
 import type { CredentialCoordinator } from "../../infra/credentials/coordinator.js";
+import { cliDriverById } from "../../infra/cli/registry.js";
 import type { CredentialLogins } from "../../infra/pi/auth.js";
 import { providerCatalog, type ModelCatalog } from "../../infra/pi/catalog.js";
 import { modelCatalog, providerModels } from "../../infra/pi/model.js";
@@ -43,15 +45,36 @@ export class ModelService {
     this.changed(id); return saved;
   }
   deleteModel(id: string, modelId: string) { return this.required(this.store.connections.deleteModel(id, modelId)); }
-  providers() { return providerCatalog(this.models.providers()); }
+  providers() {
+    return [...providerCatalog(this.models.providers()), ...cliProviderOptions()].sort((a, b) => a.name.localeCompare(b.name));
+  }
   /** Brings pi.dev's newer catalog entries in the background (A49), checking every 4 hours while running (A62). */
   startCatalog() { this.models.start(); }
   stopCatalog() { this.models.stop(); }
-  builtinModels(provider: string) { return providerModels(this.models.providers(), provider); }
-  async catalog(id: string) {
+  async builtinModels(provider: string, signal?: AbortSignal) {
+    const driver = cliDriverById(provider);
+    if (driver) return driver.listModels(signal);
+    return providerModels(this.models.providers(), provider);
+  }
+  async catalog(id: string, signal?: AbortSignal) {
     const connection = this.required(this.store.connections.get(id));
+    if (connection.authType === "cli") {
+      const driver = cliDriverById(connection.providerName);
+      if (!driver) throw new RuntimeFault("runtime_failed", `Unsupported CLI provider: ${connection.providerName}`, 400);
+      return driver.listModels(signal);
+    }
     const credentials = new ConnectionCredentials(this.store.credentials, this.credentials, this.store.account.userMemberId(), id, connection.providerName);
     return modelCatalog(credentials, connection.providerName, this.models);
+  }
+  async cliProviderStatus(provider: string, signal?: AbortSignal): Promise<CliBackendStatus> {
+    const driver = cliDriverById(provider);
+    if (!driver) throw new RuntimeFault("connection_missing", `Unsupported CLI provider: ${provider}`, 404);
+    return driver.probe(signal);
+  }
+  async cliConnectionStatus(id: string, signal?: AbortSignal): Promise<CliBackendStatus> {
+    const connection = this.required(this.store.connections.get(id));
+    if (connection.authType !== "cli") throw new RuntimeFault("runtime_failed", "Connection is not a CLI provider.", 400);
+    return this.cliProviderStatus(connection.providerName, signal);
   }
   /** What resetting a built-in connection's models would do (A62), after checking pi.dev now. */
   async resetPlan(id: string): Promise<ModelResetPlan> { return (await this.resetting(id)).plan; }
@@ -67,9 +90,9 @@ export class ModelService {
   private async resetting(id: string) {
     const connection = this.required(this.store.connections.get(id));
     if (connection.kind !== "builtin") throw new RuntimeFault("reset_custom", "A custom connection has no catalog to reset to.", 400);
-    await this.models.check();
+    if (connection.authType !== "cli") await this.models.check();
     const defaults = new Map((await this.catalog(id)).map(model => [model.id, model] as [string, ConfiguredModel]));
-    const provider = providerCatalog(this.models.providers()).find(entry => entry.id === connection.providerName);
+    const provider = this.providers().find(entry => entry.id === connection.providerName);
     const api = connection.providerName === "openai-codex" ? "openai-codex-responses" : provider?.api ?? connection.api;
     const plan: ModelResetPlan = {
       reset: connection.models.filter(model => defaults.has(model.id)).map(model => model.id),
