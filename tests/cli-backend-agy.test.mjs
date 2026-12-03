@@ -15,23 +15,58 @@ import {
 } from "../.test-dist/server/infra/cli/agy-driver.js";
 import { JarvyMcpBridge } from "../.test-dist/server/infra/cli/mcp-bridge.js";
 import { CliSession } from "../.test-dist/server/infra/cli/session.js";
+import { resolveEffectiveCliModel } from "../.test-dist/server/infra/cli/session-helpers.js";
 import { Store } from "../.test-dist/server/infra/storage/store.js";
 import { backendKindForConnection } from "../.test-dist/server/shared/cli-providers.js";
 
-test("AgyDriver parsers: models TSV, /usage TSV, stream-json events, agent markdown & lockdown settings", () => {
+test("AgyDriver parsers: models folding & thinkingLevelMap, /usage TSV, stream-json events, agent markdown & lockdown", () => {
   const models = parseAgyModels([
+    "gemini-4-neon-high\tGemini 4 Neon (High)",
+    "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+    "gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+    "gemini-4-neon-low\tGemini 4 Neon (Low)",
     "gemini-4-carbon-high\tGemini 4 Carbon (High)",
-    "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
-    "claude-sonnet-5-5\tClaude Sonnet 5.5",
-    "gemini-4-carbon-high\tDuplicate Ignored",
+    "gemini-4-carbon-low\tGemini 4 Carbon (Low)",
+    "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+    "claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)",
+    "claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)",
+    "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)",
+    "gemini-4-neon-high\tDuplicate Ignored",
     "",
   ].join("\n"));
-  assert.equal(models.length, 3);
-  assert.equal(models[0].id, "gemini-4-carbon-high");
+  assert.equal(models.length, 4);
+  assert.equal(models[0].id, "gemini-4-neon");
+  assert.equal(models[0].name, "Gemini 4 Neon");
   assert.equal(models[0].api, "cli-antigravity");
+  assert.equal(models[0].reasoning, true);
   assert.equal(models[0].contextWindow, 1_000_000);
   assert.equal(models[0].cost, null);
-  assert.equal(models[2].contextWindow, 200_000);
+  assert.deepEqual(models[0].thinkingLevelMap, {
+    off: null,
+    minimal: null,
+    low: "gemini-4-neon-low",
+    medium: "gemini-4-neon-medium",
+    high: "gemini-4-neon-high",
+    xhigh: "gemini-4-neon-xhigh",
+    max: null,
+  });
+  assert.equal(models[1].id, "gemini-4-carbon");
+  assert.equal(models[1].thinkingLevelMap.xhigh, null);
+  assert.equal(models[2].id, "gemini-pro-orchestrator-neon");
+  assert.equal(models[2].reasoning, false);
+  assert.deepEqual(models[2].thinkingLevelMap, {});
+  assert.equal(models[3].id, "claude-sonnet-5-5");
+  assert.equal(models[3].contextWindow, 200_000);
+  assert.equal(models[3].thinkingLevelMap.high, "claude-sonnet-5-5-high");
+
+  // Effective CLI model resolution & nearest-level clamping + legacy raw-slug passthrough.
+  assert.deepEqual(resolveEffectiveCliModel(models[0], "auto"), { modelId: "gemini-4-neon-medium", thinkingLevel: "medium" });
+  assert.deepEqual(resolveEffectiveCliModel(models[0], "xhigh"), { modelId: "gemini-4-neon-xhigh", thinkingLevel: "xhigh" });
+  assert.deepEqual(resolveEffectiveCliModel(models[0], "off"), { modelId: "gemini-4-neon-low", thinkingLevel: "low" });
+  assert.deepEqual(resolveEffectiveCliModel(models[1], "medium"), { modelId: "gemini-4-carbon-low", thinkingLevel: "low" });
+  assert.deepEqual(resolveEffectiveCliModel({ id: "gemini-4-neon-high", reasoning: true, thinkingLevelMap: {} }, "auto"), {
+    modelId: "gemini-4-neon-high", thinkingLevel: "auto",
+  });
 
   const usage = parseAgyUsage([
     "Gemini Models\tFive Hour Limit Remaining\t94%\t2026-12-03T12:00:00Z",
@@ -233,12 +268,21 @@ test("CliSession E2E: lazy spawn, MCP tool calls, warm reuse, idle eviction, --c
       authType: "cli",
     });
     store.connections.saveModel(conn.id, {
-      id: "gemini-4-hydrogen-low",
-      name: "Gemini 4 Hydrogen (Low)",
+      id: "gemini-4-hydrogen",
+      name: "Gemini 4 Hydrogen",
       api: "cli-antigravity",
       reasoning: true,
       input: ["text", "image"],
       contextWindow: 1_000_000,
+      thinkingLevelMap: {
+        off: null,
+        minimal: null,
+        low: "gemini-4-hydrogen-low",
+        medium: "gemini-4-hydrogen-medium",
+        high: "gemini-4-hydrogen-high",
+        xhigh: "gemini-4-hydrogen-xhigh",
+        max: null,
+      },
     });
     store.connections.saveModel(conn.id, {
       id: "gemini-4-carbon-high",
@@ -300,7 +344,7 @@ test("CliSession E2E: lazy spawn, MCP tool calls, warm reuse, idle eviction, --c
     const session = await CliSession.create({
       store,
       bot,
-      selection: { connectionId: conn.id, modelId: "gemini-4-hydrogen-low", thinkingLevel: "auto" },
+      selection: { connectionId: conn.id, modelId: "gemini-4-hydrogen", thinkingLevel: "low" },
       driver: new AgyDriver(),
       bridge,
       tools: [chatTool],
@@ -333,16 +377,17 @@ test("CliSession E2E: lazy spawn, MCP tool calls, warm reuse, idle eviction, --c
       assert.ok(!liveEvents.some(e => e.type === "block_delta" && e.delta.includes("SECRET_XYZ")));
       assert.equal(history.length, 2);
       assert.equal(history[1].role, "assistant");
-      assert.equal(history[1].model.id, "gemini-4-hydrogen-low");
+      assert.equal(history[1].model.id, "gemini-4-hydrogen");
 
       // Isolated agent workspace is under bot's agent/cli-antigravity-cli/, NOT bot's workspace/.
       assert.equal(existsSync(join(bot.workspacePath, ".agents")), false);
 
-      // 3. Turn 2 immediately while warm -> reuses same subprocess PID!
+      // 3. Turn 2 immediately while warm -> reuses same subprocess PID (spawned with mapped slug gemini-4-hydrogen-low)!
       const res2 = await session.prompt("<batch>SECOND_TURN</batch>");
       assert.equal(res2.outcome, "completed");
       const spawnsAfter2 = readFileSync(spawnLogPath, "utf8").trim().split("\n").map(l => JSON.parse(l));
       assert.equal(spawnsAfter2.length, 1);
+      assert.equal(spawnsAfter2[0].model, "gemini-4-hydrogen-low");
       assert.equal(spawnsAfter2[0].gogc, "20");
       assert.equal(spawnsAfter2[0].gomemlimit, "96MiB");
 
@@ -354,13 +399,14 @@ test("CliSession E2E: lazy spawn, MCP tool calls, warm reuse, idle eviction, --c
       assert.equal(spawnsAfter3.length, 2);
       assert.equal(spawnsAfter3[1].resumedConv, "conv-mock-001");
 
-      // 5. Model switch via configure() recycles subprocess and resumes same conversation with new model.
-      await session.configure({ connectionId: conn.id, modelId: "gemini-4-carbon-high", thinkingLevel: "auto" });
-      const res4 = await session.prompt("<batch>NEW_MODEL</batch>");
+      // 5. Thinking-level switch on the SAME folded model recycles subprocess with mapped --model slug & resumes conversation.
+      const resolvedLevel = await session.configure({ connectionId: conn.id, modelId: "gemini-4-hydrogen", thinkingLevel: "xhigh" });
+      assert.equal(resolvedLevel, "xhigh");
+      const res4 = await session.prompt("<batch>NEW_THINKING</batch>");
       assert.equal(res4.outcome, "completed");
       const spawnsAfter4 = readFileSync(spawnLogPath, "utf8").trim().split("\n").map(l => JSON.parse(l));
       assert.equal(spawnsAfter4.length, 3);
-      assert.equal(spawnsAfter4[2].model, "gemini-4-carbon-high");
+      assert.equal(spawnsAfter4[2].model, "gemini-4-hydrogen-xhigh");
       assert.equal(spawnsAfter4[2].resumedConv, "conv-mock-001");
 
       // 6. Mid-turn abort cancels in-flight MCP tool call and resolves interrupted.

@@ -19,7 +19,7 @@ import { EnvironmentAnnouncer, workspaceTools } from "../tools/workspace.js";
 import type { CliDriver, CliStreamEvent, CliUsage } from "./driver.js";
 import type { JarvyMcpBridge, McpBridgeLease } from "./mcp-bridge.js";
 import {
-  buildCliAssistantDraft, buildCliUserDraft, readPersistedCliSession, stopCliProcess, writePersistedCliSession,
+  buildCliAssistantDraft, buildCliUserDraft, readPersistedCliSession, resolveEffectiveCliModel, stopCliProcess, writePersistedCliSession,
 } from "./session-helpers.js";
 
 const DEFAULT_IDLE_EVICT_MS = 5 * 60_000;
@@ -64,6 +64,8 @@ export class CliSession implements BotSession {
   private readonly prompts: PromptLog;
   private readonly idleEvictMs: number;
   private selection: ModelSelection;
+  private effectiveModelId: string;
+  private effectiveThinkingLevel: string;
   private providerName: string;
   private contextWindow: number;
   private conversationId: string | null;
@@ -84,6 +86,8 @@ export class CliSession implements BotSession {
     private readonly options: CliSessionOptions,
     providerName: string,
     contextWindow: number,
+    effectiveModelId: string,
+    effectiveThinkingLevel: string,
     conversationId: string | null,
   ) {
     this.capabilities = {
@@ -95,6 +99,8 @@ export class CliSession implements BotSession {
     this.statePath = join(this.agentDir, "session.json");
     this.prompts = new PromptLog(options.systemPrompt);
     this.selection = { ...options.selection };
+    this.effectiveModelId = effectiveModelId;
+    this.effectiveThinkingLevel = effectiveThinkingLevel;
     this.providerName = providerName;
     this.contextWindow = contextWindow;
     this.conversationId = conversationId;
@@ -104,7 +110,7 @@ export class CliSession implements BotSession {
   }
 
   get context(): ContextUsage | undefined { return this.lastContext; }
-  get thinkingLevel(): string { return this.selection.thinkingLevel; }
+  get thinkingLevel(): string { return this.effectiveThinkingLevel; }
   get sessionId(): string { return this.conversationId ?? this.fallbackSessionId; }
   get sessionFile(): string { return this.statePath; }
 
@@ -117,11 +123,14 @@ export class CliSession implements BotSession {
     const agentDir = join(dirname(options.bot.workspacePath), "agent", `cli-${options.driver.id}`);
     await mkdir(agentDir, { recursive: true, mode: 0o700 });
     const persisted = await readPersistedCliSession(join(agentDir, "session.json"));
+    const resolved = resolveEffectiveCliModel(configured, options.selection.thinkingLevel);
 
     const session = new CliSession(
       options,
       connection.providerName,
       configured.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
+      resolved.modelId,
+      resolved.thinkingLevel,
       persisted?.conversationId ?? null,
     );
 
@@ -235,8 +244,11 @@ export class CliSession implements BotSession {
     const configured = connection?.models.find(item => item.id === selection.modelId);
     if (!connection || !configured) throw new RuntimeFault("model_missing", "Model not found", 404);
 
-    const modelChanged = selection.modelId !== this.selection.modelId || selection.connectionId !== this.selection.connectionId;
+    const resolved = resolveEffectiveCliModel(configured, selection.thinkingLevel);
+    const modelChanged = resolved.modelId !== this.effectiveModelId || selection.connectionId !== this.selection.connectionId;
     this.selection = { ...selection };
+    this.effectiveModelId = resolved.modelId;
+    this.effectiveThinkingLevel = resolved.thinkingLevel;
     this.providerName = connection.providerName;
     this.contextWindow = configured.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
 
@@ -244,7 +256,7 @@ export class CliSession implements BotSession {
       this.prompts.take(this.options.systemPrompt);
       if (!this.activeTurn) await this.stopProcess(1_500);
     }
-    return this.selection.thinkingLevel;
+    return this.effectiveThinkingLevel;
   }
 
   promptChange(): PromptChange | null { return this.prompts.pending(this.options.systemPrompt); }
@@ -267,12 +279,12 @@ export class CliSession implements BotSession {
 
   private async ensureProcess(): Promise<void> {
     await this.stoppingProcess;
-    if (this.child && this.child.exitCode === null && this.childModelId === this.selection.modelId) return;
+    if (this.child && this.child.exitCode === null && this.childModelId === this.effectiveModelId) return;
     await this.stopProcess(1_500);
 
     const spec = await this.options.driver.prepareSpawn({
       agentDir: this.agentDir,
-      modelId: this.selection.modelId,
+      modelId: this.effectiveModelId,
       systemPrompt: this.prompts.current,
       mcpUrl: this.lease.url,
       conversationId: this.conversationId,
@@ -285,7 +297,7 @@ export class CliSession implements BotSession {
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child = proc;
-    this.childModelId = this.selection.modelId;
+    this.childModelId = this.effectiveModelId;
 
     proc.stderr?.on("data", (chunk: Buffer) => {
       this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-MAX_STDERR_BYTES);
@@ -395,7 +407,7 @@ export class CliSession implements BotSession {
     this.conversationId = id;
     void writePersistedCliSession(this.statePath, {
       conversationId: id,
-      modelId: this.selection.modelId,
+      modelId: this.effectiveModelId,
       updatedAt: Date.now(),
     }).catch(() => {});
   }
