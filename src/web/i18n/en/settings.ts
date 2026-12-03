@@ -14,7 +14,7 @@ export const settings = {
 
   "group.custom": "Custom API",
   "group.subscription": "Subscription",
-  "group.cli": "CLI backends",
+  "group.cli": "Agent CLI",
   "group.apiKey": "API key",
 
   "models.add": "Add a provider",

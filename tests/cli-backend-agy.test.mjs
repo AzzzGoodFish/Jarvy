@@ -11,6 +11,7 @@ import {
   parseAgyModels,
   parseAgyOutputLine,
   parseAgyUsage,
+  summarizeCliError,
 } from "../.test-dist/server/infra/cli/agy-driver.js";
 import { JarvyMcpBridge } from "../.test-dist/server/infra/cli/mcp-bridge.js";
 import { CliSession } from "../.test-dist/server/infra/cli/session.js";
@@ -80,6 +81,11 @@ test("AgyDriver parsers: models TSV, /usage TSV, stream-json events, agent markd
   assert.ok(settings.permissions.deny.includes("command(*)"));
   assert.ok(settings.permissions.deny.includes("read_file(*)"));
   assert.deepEqual(settings.permissions.allow, ["mcp(jarvy/*)"]);
+
+  assert.equal(
+    summarizeCliError("E1203 stack line 1\nWraps: (2) ...\nFailed to start: $HOME is not defined\n"),
+    "Failed to start: $HOME is not defined",
+  );
 });
 
 test("SQLite v39 migration & ModelConnectionRepository accept authType=cli connections", () => {
