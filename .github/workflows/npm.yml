@@ -1,0 +1,65 @@
+# Publishes @goodfish/jarvy to npm via OIDC Trusted Publishing (zero static NPM_TOKEN secrets)
+# with SLSA build provenance whenever a release tag `v*` is pushed or triggered manually.
+name: Publish npm
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Intentionally omit `registry-url` and `NODE_AUTH_TOKEN` so npm >= 11.5.1 uses native OIDC
+      # Trusted Publishing instead of reading an empty `_authToken` from `.npmrc`.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        run: |
+          NPM_VER="$(npm -v)"
+          echo "Current npm version: ${NPM_VER}"
+          if ! node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit((a>11||(a===11&&(b>5||(b===5&&c>=1))))?0:1)' "$NPM_VER"; then
+            npm install -g npm@latest
+            echo "Upgraded npm version: $(npm -v)"
+          fi
+
+      - name: Verify package version matches release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          PKG_VER="$(node -p "require('./package.json').version")"
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          if [ "$PKG_VER" != "$TAG_VER" ]; then
+            echo "package.json version ($PKG_VER) does not match tag ($GITHUB_REF_NAME)" >&2
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run build and test suite
+        run: |
+          npm run build
+          npx tsc -p tsconfig.json --outDir .test-dist
+          npx esbuild desktop/src/bridge.ts --bundle --platform=node --format=esm --outfile=.test-dist/desktop-bridge/bridge.js
+          node --test tests/*.test.mjs
+          rm -rf .test-dist
+
+      - name: Publish to npm via OIDC Trusted Publishing
+        run: |
+          PKG_NAME="$(node -p "require('./package.json').name")"
+          PKG_VER="$(node -p "require('./package.json').version")"
+          if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "${PKG_NAME}@${PKG_VER} is already published on npm; skipping."
+            exit 0
+          fi
+          npm publish --provenance --access public
