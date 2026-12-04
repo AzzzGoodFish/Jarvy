@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,12 +10,15 @@ import {
   decryptFileEnvelope,
   encryptEnvelope,
   encryptFileEnvelope,
+  encryptFileEnvelopeToFile,
   hashFileSha256,
 } from "../.test-dist/server/infra/cloud/crypto.js";
 import {
   applyCloudStateToDisk,
   cleanupStaleCloudTempFiles,
 } from "../.test-dist/server/infra/cloud/restore.js";
+import { S3Client } from "../.test-dist/server/infra/cloud/s3-client.js";
+import { sqliteFileStamp } from "../.test-dist/server/infra/storage/snapshot.js";
 import { ComputePool } from "../.test-dist/server/service/bot/compute-pool.js";
 
 test("decryptFileEnvelope streams compressed, raw, and empty files and rejects tampered tags", async () => {
@@ -28,13 +32,15 @@ test("decryptFileEnvelope streams compressed, raw, and empty files and rejects t
     ]);
     await writeFile(srcPlain, sample);
 
-    // 1. Compressed round-trip via encryptFileEnvelope -> decryptFileEnvelope
-    const encGz = await encryptFileEnvelope(srcPlain, key, "bots/b1/history-r1.db.enc", true);
+    // 1. Compressed round-trip via encryptFileEnvelopeToFile -> decryptFileEnvelope (with SHA-256 verification)
     const encGzPath = join(dir, "hist.enc");
     const outGzPath = join(dir, "hist.out");
-    await writeFile(encGzPath, encGz);
+    const encMeta = await encryptFileEnvelopeToFile(srcPlain, encGzPath, key, "bots/b1/history-r1.db.enc", true);
+    assert.equal(encMeta.sha256, await hashFileSha256(encGzPath));
+    assert.equal(encMeta.size, (await readFile(encGzPath)).length);
     await decryptFileEnvelope(encGzPath, outGzPath, key, "bots/b1/history-r1.db.enc");
     assert.deepEqual(await readFile(outGzPath), sample);
+    const encGz = await readFile(encGzPath);
 
     // 2. Uncompressed round-trip
     const encRaw = await encryptFileEnvelope(srcPlain, key, "db/raw.enc", false);
@@ -251,4 +257,67 @@ test("ComputePool caches warm running placements and invalidates on disconnect o
   assert.equal(rpcCalls.filter(c => c.op === "vm_ensure").length, 3);
 
   await pool.close();
+});
+
+test("S3Client.putFile streams payloads with SigV4 headers and sqliteFileStamp tracks WAL updates", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "jarvy-s3-putfile-"));
+  const received = new Map();
+  let lastHeaders = null;
+  let forceStatus = 200;
+  const srv = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", c => chunks.push(c));
+    req.on("end", () => {
+      lastHeaders = req.headers;
+      if (forceStatus !== 200) {
+        res.writeHead(forceStatus, { "content-type": "application/xml" });
+        res.end("<Error><Code>SlowDown</Code><Message>try later</Message></Error>");
+        return;
+      }
+      received.set(req.url, Buffer.concat(chunks));
+      res.writeHead(200, { etag: '"streamed-etag-1"' });
+      res.end();
+    });
+  });
+  await new Promise(resolve => srv.listen(0, "127.0.0.1", resolve));
+  const { port } = srv.address();
+  try {
+    const payload = randomBytes(256 * 1024 + 37);
+    const filePath = join(dir, "upload.enc");
+    await writeFile(filePath, payload);
+    const sha = await hashFileSha256(filePath);
+
+    const s3 = new S3Client({
+      bucket: "test-bucket",
+      endpoint: `http://127.0.0.1:${port}`,
+      region: "auto",
+      accessKeyId: "AKIA_TEST",
+      secretAccessKey: "SECRET_TEST",
+      pathStyle: true,
+    });
+
+    const out = await s3.putFile("bots/b1/history-r1.db.enc", filePath, payload.length, sha);
+    assert.equal(out.etag, '"streamed-etag-1"');
+    assert.equal(lastHeaders["content-length"], String(payload.length));
+    assert.equal(lastHeaders["x-amz-content-sha256"], sha);
+    assert.deepEqual(received.get("/test-bucket/bots/b1/history-r1.db.enc"), payload);
+
+    forceStatus = 503;
+    await assert.rejects(() => s3.putFile("bots/b1/history-r2.db.enc", filePath, payload.length, sha), /503 SlowDown/);
+
+    // sqliteFileStamp changes when -wal sidecar is created or appended
+    const dbPath = join(dir, "history.db");
+    await writeFile(dbPath, "base");
+    const stamp1 = await sqliteFileStamp(dbPath);
+    assert.equal(await sqliteFileStamp(dbPath), stamp1);
+    await writeFile(`${dbPath}-wal`, "wal-frame-1");
+    const stamp2 = await sqliteFileStamp(dbPath);
+    assert.notEqual(stamp2, stamp1);
+    await writeFile(`${dbPath}-wal`, "wal-frame-1-and-2");
+    const stamp3 = await sqliteFileStamp(dbPath);
+    assert.notEqual(stamp3, stamp2);
+  } finally {
+    await new Promise(resolve => srv.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
 });

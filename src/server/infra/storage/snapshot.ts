@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 
@@ -15,6 +15,19 @@ export async function snapshotSqliteFile(sourcePath: string, destPath: string): 
   } finally {
     db.close();
   }
+}
+
+/** Returns a fast stat fingerprint across a SQLite file and its WAL sidecar so idle sync ticks skip redundant backups.
+ * Intentionally checks `size + mtimeNs + ino` (excluding `-shm` and `ctimeNs`) because SQLite touches `-shm` and
+ * `-wal` ctime on read-only opens even when no database writes occurred. */
+export async function sqliteFileStamp(dbPath: string): Promise<string> {
+  const parts = await Promise.all(
+    [dbPath, `${dbPath}-wal`].map(async p => {
+      const s = await stat(p, { bigint: true }).catch(() => null);
+      return s ? `${s.size}:${s.mtimeNs}:${s.ino}` : "-";
+    }),
+  );
+  return parts.join("|");
 }
 
 /** Reads `installation.device_id` from a SQLite `jarvy.db` file without opening the full `Store`. */

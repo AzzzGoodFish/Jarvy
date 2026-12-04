@@ -160,6 +160,70 @@ export function encryptFileEnvelope(filePath: string, key: Buffer, objectKey: st
   });
 }
 
+/** Streaming file → optional gzip(level 3) → AES-256-GCM directly to an encrypted file on disk,
+ * computing total byte length and SHA-256 hex on the fly without ever buffering ciphertext in RAM. */
+export async function encryptFileEnvelopeToFile(
+  srcPath: string,
+  destPath: string,
+  key: Buffer,
+  objectKey: string,
+  compress = true,
+): Promise<{ size: number; sha256: string }> {
+  const iv = randomBytes(IV_BYTES);
+  const flags = compress ? FLAG_GZIP : 0;
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(`jarvy-cloud:v1:${objectKey}`, "utf8"));
+
+  const header = Buffer.allocUnsafe(HEADER_BYTES);
+  MAGIC.copy(header, 0);
+  header[MAGIC.length] = flags;
+  iv.copy(header, MAGIC.length + 1);
+
+  const hash = createHash("sha256");
+  let size = 0;
+  const out = createWriteStream(destPath, { mode: 0o600 });
+  const writeChunk = (chunk: Buffer): Promise<void> => new Promise((resolveWrite, rejectWrite) => {
+    hash.update(chunk);
+    size += chunk.length;
+    if (out.write(chunk)) { resolveWrite(); return; }
+    out.once("drain", resolveWrite);
+    out.once("error", rejectWrite);
+  });
+
+  try {
+    await writeChunk(header);
+    const src = createReadStream(srcPath, { highWaterMark: 256 * 1024 });
+    const z = compress ? createGzip({ level: 3 }) : null;
+    const bodyStream = z ? src.pipe(z).pipe(cipher) : src.pipe(cipher);
+    await new Promise<void>((resolveStream, rejectStream) => {
+      const fail = (err: Error) => { src.destroy(); z?.destroy(); cipher.destroy(); rejectStream(err); };
+      src.on("error", fail);
+      z?.on("error", fail);
+      cipher.on("error", fail);
+      out.on("error", fail);
+      bodyStream.on("data", (chunk: Buffer) => {
+        hash.update(chunk);
+        size += chunk.length;
+        if (!out.write(chunk)) {
+          bodyStream.pause();
+          out.once("drain", () => bodyStream.resume());
+        }
+      });
+      bodyStream.on("end", () => resolveStream());
+    });
+    await writeChunk(cipher.getAuthTag());
+    await new Promise<void>((resolveEnd, rejectEnd) => {
+      out.once("error", rejectEnd);
+      out.end(() => resolveEnd());
+    });
+    return { size, sha256: hash.digest("hex") };
+  } catch (err) {
+    out.destroy();
+    await rm(destPath, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
 function sealPayload(payload: Buffer, flags: number, key: Buffer, objectKey: string): Buffer {
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
