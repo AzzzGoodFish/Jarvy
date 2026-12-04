@@ -19,7 +19,8 @@ import { EnvironmentAnnouncer, workspaceTools } from "../tools/workspace.js";
 import type { CliDriver, CliStreamEvent, CliUsage } from "./driver.js";
 import type { JarvyMcpBridge, McpBridgeLease } from "./mcp-bridge.js";
 import {
-  buildCliAssistantDraft, buildCliUserDraft, readPersistedCliSession, resolveEffectiveCliModel, stopCliProcess, writePersistedCliSession,
+  buildCliAssistantDraft, buildCliUserDraft, prepareSpillFile, readPersistedCliSession, resolveEffectiveCliModel, stopCliProcess,
+  writePersistedCliSession,
 } from "./session-helpers.js";
 
 const DEFAULT_IDLE_EVICT_MS = 5 * 60_000;
@@ -154,9 +155,8 @@ export class CliSession implements BotSession {
 
     const spillOutput = options.writeTempFile
       ? async (toolName: string, content: string, signal?: AbortSignal) => {
-        const ext = content.trimStart().startsWith("{") || content.trimStart().startsWith("[") ? "json" : "txt";
-        const safe = toolName.replace(/[^a-zA-Z0-9_-]/g, "_");
-        return options.writeTempFile!(`tool-${safe}-${++session.spillSeq}-${randomUUID().slice(0, 6)}.${ext}`, content, signal);
+        const { filename, body } = prepareSpillFile(toolName, content, ++session.spillSeq, randomUUID().slice(0, 6));
+        return options.writeTempFile!(filename, body, signal);
       }
       : undefined;
 
@@ -169,6 +169,7 @@ export class CliSession implements BotSession {
       spillOutput,
       observer: {
         onStart: event => {
+          session.closeOpenBlocks(session.activeTurn);
           options.activity("tool");
           options.live?.({ type: "tool_start", id: event.toolCallId, parentId: null, name: event.name, args: event.args });
         },

@@ -143,6 +143,7 @@ export class VmHost {
     limits?: { memory?: number | null; cpus?: number | null };
     localWsDir: string;
     importWorkspace?: boolean;
+    syncPaths?: string[];
   }): Promise<{ state: "running"; container: string; ip: string; image: string }> {
     if (!this.ready) throw new Error(`KVM/libvirt is not available on this compute node (${this.reason ?? "unavailable"})`);
     const { botId, domain, localWsDir } = params;
@@ -209,17 +210,28 @@ export class VmHost {
 
     await this.waitReady(item, 180_000);
     await this.ensureGuestPiEnv(item);
-    if (!wsExists || params.importWorkspace) {
+    if (!wsExists) {
       await this.syncIn(domain, localWsDir);
+    } else if (params.importWorkspace) {
+      const delta = params.syncPaths;
+      if (!delta) await this.syncIn(domain, localWsDir);
+      else if (delta.length > 0) await this.syncIn(domain, localWsDir, delta.length <= 200 ? delta : undefined);
     }
     this.onChanged();
     return { state: "running", container: domain, ip, image: this.imageTag };
   }
 
-  /** Imports local staging directory into the running VM's `/workspace`. */
-  async syncIn(domain: string, localWsDir: string): Promise<void> {
+  /** Imports local staging directory (or a small changed-file subset) into the running VM's `/workspace`. */
+  async syncIn(domain: string, localWsDir: string, paths?: readonly string[]): Promise<void> {
     const item = this.tracked.get(domain);
     if (!item || item.state !== "running") return;
+    if (paths) {
+      const safe = paths.filter(p => p && !p.startsWith("/") && !p.startsWith("-") && !p.split("/").includes(".."));
+      if (!safe.length) return;
+      // Existing VM `/workspace` is already owned by `bot:bot`; avoid a recursive `chown -R` over multi-GB trees.
+      await pipeToSsh(this.sshBaseArgs(item), `bot@${item.ip}`, "tar --no-same-owner -xf - -C /workspace", "tar", ["-cf", "-", "-C", localWsDir, "--", ...safe], 600_000);
+      return;
+    }
     const entries = await readdir(localWsDir).catch(() => []);
     if (!entries.length) return;
     await pipeToSsh(this.sshBaseArgs(item), `bot@${item.ip}`, "sudo tar -xf - -C /workspace && sudo chown -R bot:bot /workspace", "tar", ["-cf", "-", "-C", localWsDir, "."], 600_000);

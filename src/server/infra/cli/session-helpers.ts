@@ -77,6 +77,19 @@ export async function writePersistedCliSession(path: string, state: PersistedCli
   await rename(tmp, path);
 }
 
+/** Formats an oversized tool output for `temp/` spillover: pretty-prints valid JSON so `read(offset, limit)` paginates
+ * cleanly line-by-line instead of hitting the single-line byte cap, matching explicit `to_file=true` exports. */
+export function prepareSpillFile(toolName: string, content: string, seq: number, suffix: string): { filename: string; body: string } {
+  const safe = toolName.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const trimmed = content.trimStart();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      return { filename: `tool-${safe}-${seq}-${suffix}.json`, body: `${JSON.stringify(JSON.parse(content), null, 2)}\n` };
+    } catch { /* fall through to plain text */ }
+  }
+  return { filename: `tool-${safe}-${seq}-${suffix}.txt`, body: content };
+}
+
 /** Gracefully terminates a CLI subprocess by closing stdin first, then escalating SIGTERM -> SIGKILL within budget. */
 export async function stopCliProcess(proc: ChildProcess | null, timeoutMs: number): Promise<void> {
   if (!proc || proc.exitCode !== null) return;

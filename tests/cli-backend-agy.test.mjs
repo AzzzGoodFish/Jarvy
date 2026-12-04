@@ -18,6 +18,7 @@ import { JarvyMcpBridge } from "../.test-dist/server/infra/cli/mcp-bridge.js";
 import { CliSession } from "../.test-dist/server/infra/cli/session.js";
 import {
   CLI_SESSION_SCHEMA_VERSION,
+  prepareSpillFile,
   readPersistedCliSession,
   resolveEffectiveCliModel,
   writePersistedCliSession,
@@ -463,6 +464,16 @@ test("readPersistedCliSession ignores pre-v2 legacy sessions and round-trips v2 
       updatedAt: 2000,
       schemaVersion: CLI_SESSION_SCHEMA_VERSION,
     });
+
+    // prepareSpillFile pretty-prints valid JSON into multi-line .json and keeps plain/broken text as .txt.
+    const pretty = prepareSpillFile("chat", '{"a":1,"items":[{"id":"m1"},{"id":"m2"}]}', 3, "abc123");
+    assert.equal(pretty.filename, "tool-chat-3-abc123.json");
+    assert.ok(pretty.body.includes("\n  \"items\": [\n"));
+    assert.deepEqual(JSON.parse(pretty.body), { a: 1, items: [{ id: "m1" }, { id: "m2" }] });
+
+    const broken = prepareSpillFile("bash", "{not valid json", 4, "def456");
+    assert.equal(broken.filename, "tool-bash-4-def456.txt");
+    assert.equal(broken.body, "{not valid json");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
