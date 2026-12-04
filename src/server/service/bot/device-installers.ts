@@ -202,6 +202,7 @@ $CaPem = "$Tmp.root.pem"
 try {
   if ($Server.StartsWith("https://") -and $Fingerprint) {
     & curl.exe -kfsSL -H "X-Pairing-Token: $Token" "$Server/api/connection/root.crt" -o $CaDer
+    if ($LASTEXITCODE -ne 0) { throw "Failed to download root certificate (curl exit $LASTEXITCODE)" }
     $Cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($CaDer)
     $HashBytes = [System.Security.Cryptography.SHA256]::Create().ComputeHash($Cert.RawData)
     $ActualFp = ([System.BitConverter]::ToString($HashBytes) -replace "-", ":").ToUpperInvariant()
@@ -210,10 +211,11 @@ try {
     }
     $PemBody = [System.Convert]::ToBase64String($Cert.RawData, [System.Base64FormattingOptions]::InsertLineBreaks)
     Set-Content -Path $CaPem -Value "-----BEGIN CERTIFICATE-----\`n$PemBody\`n-----END CERTIFICATE-----\`n" -Encoding Ascii
-    $CurlArgs += @("--cacert", $CaPem)
+    $CurlArgs += @("--cacert", $CaPem, "--ssl-no-revoke")
   }
   Write-Host "Downloading jarvy-agent (win32/x64) -> $Dest..."
   & curl.exe @CurlArgs -H "X-Pairing-Token: $Token" "$Server/api/devices/agent?platform=win32&arch=x64" -o $Tmp
+  if ($LASTEXITCODE -ne 0) { throw "Failed to download jarvy-agent (curl exit $LASTEXITCODE)" }
   Move-Item -Force $Tmp $Dest
 } finally {
   Remove-Item -Force -ErrorAction SilentlyContinue $Tmp, $CaDer, $CaPem
