@@ -142,6 +142,8 @@ test("P0 #4: one-line installers verify root certificate fingerprint and pass pa
 
   const ps1 = renderInstallPs1();
   assert.ok(ps1.includes("--cacert"));
+  assert.ok(ps1.includes("--ssl-no-revoke"));
+  assert.ok(ps1.includes("$LASTEXITCODE"));
   assert.ok(ps1.includes("X-Pairing-Token:"));
   assert.ok(ps1.includes("fingerprint mismatch"));
   assert.ok(!ps1.includes("&token="));

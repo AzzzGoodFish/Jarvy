@@ -90,7 +90,7 @@ export function DeviceConnect({ mode }: { mode: "compute" | "host" }) {
     pairing?.name ? `--name ${shQuote(pairing.name)}` : "",
   ].filter(Boolean).join(" ");
   const psParts = [
-    `& ([scriptblock]::Create((curl.exe ${curlFlag} ${tokenHeader} "${origin}/api/devices/install.ps1")))`,
+    `& ([scriptblock]::Create((curl.exe ${curlFlag} ${tokenHeader} "${origin}/api/devices/install.ps1" | Out-String)))`,
     `-Server ${origin}`,
     pairing ? `-Token ${pairing.token}` : "",
     pairing?.fingerprint ? `-Fingerprint ${pairing.fingerprint}` : "",
