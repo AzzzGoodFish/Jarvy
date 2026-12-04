@@ -2,6 +2,14 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.24.4 — 2026-12-04
+
+The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
+
+### Fixed
+
+- **Automatic migration of pre-`v0.24.2` Antigravity CLI (`agy`) sessions.** Adds `CLI_SESSION_SCHEMA_VERSION = 2` to persisted CLI `session.json` files so Bots upgraded from `v0.24.0` / `v0.24.1` (whose saved `agy` conversations pinned the old ephemeral loopback MCP port via `jarvy-bot.md`) automatically start a clean v2 conversation backed by `.agents/mcp_config.json`, preserving all eager `mcp_jarvy_*` tools across future server restarts.
+
 ## 0.24.3 — 2026-12-04
 
 The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
