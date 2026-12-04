@@ -2,6 +2,7 @@ import type { AgentActionPage, Bot, BotStatus } from "../contract/bots";
 import type { Attachment, Chat, ChatMessage, Member, SearchResult, Section, ThreadEntry } from "../contract/chat";
 import type { ConnectionInfo } from "../contract/connection";
 import type { CloudStorageStatus, CloudSyncResult } from "../contract/cloud";
+import type { HealthDiagnosticSnapshot, HealthLogLevel, HealthLogsResponse, HealthOverview, HealthStorageBreakdown } from "../contract/health";
 import type {
   ChangePasswordResponse,
   ChangeUsernameResponse,
@@ -246,6 +247,19 @@ export const api = {
   /** Encrypted S3 cloud storage status and manual sync trigger (A107, A109). */
   cloudStatus: () => request<CloudStorageStatus>("/cloud/status"),
   cloudSync: () => request<CloudSyncResult>("/cloud/sync", { method: "POST" }),
+  healthOverview: () => request<HealthOverview>("/health/overview"),
+  healthLogs: (params?: { level?: HealthLogLevel; module?: string; q?: string; limit?: number; before?: number }) => {
+    const sp = new URLSearchParams();
+    if (params?.level) sp.set("level", params.level);
+    if (params?.module) sp.set("module", params.module);
+    if (params?.q) sp.set("q", params.q);
+    if (params?.limit) sp.set("limit", String(params.limit));
+    if (params?.before !== undefined) sp.set("before", String(params.before));
+    const qs = sp.toString();
+    return request<HealthLogsResponse>(`/health/logs${qs ? `?${qs}` : ""}`);
+  },
+  healthScanStorage: () => request<HealthStorageBreakdown>("/health/scan-storage", { method: "POST" }),
+  healthDiagnostics: () => request<HealthDiagnosticSnapshot>("/health/diagnostics"),
   /** How Jarvy is reached (A51): its HTTPS addresses, certificate fingerprint, and whether plain HTTP from other machines is allowed. */
   connection: () => request<ConnectionInfo>("/connection"),
   setConnection: (allowHttp: boolean) => request<ConnectionInfo>("/connection", { method: "PUT", body: body({ allowHttp }) }),

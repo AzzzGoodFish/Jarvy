@@ -14,6 +14,7 @@ import { channelRoutes } from "./routes/channels.js";
 import { liveRoutes } from "./routes/live.js";
 import { connectionRoutes, rootCertificateRoute } from "./routes/connection.js";
 import { cloudRoutes } from "./routes/cloud.js";
+import { healthRoutes } from "./routes/health.js";
 import { secretRoutes } from "./routes/secrets.js";
 import { connectorCallbackRoute, connectorRoutes } from "./routes/connectors.js";
 import { deviceDaemonRoute, environmentRoutes } from "./routes/environments.js";
@@ -76,6 +77,7 @@ export function createHttpApp(services: ApiServices, webRoot: string | null, opt
   api.route("/", liveRoutes(services));
   api.route("/", connectionRoutes(services.connection));
   api.route("/cloud", cloudRoutes(services.storage));
+  api.route("/health", healthRoutes(services.health));
   api.route("/secrets", secretRoutes(services.secrets));
   api.route("/connectors", connectorRoutes(services.connectors));
   api.route("/environments", environmentRoutes(services.bots, services.connection));

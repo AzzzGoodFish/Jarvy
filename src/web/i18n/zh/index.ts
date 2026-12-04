@@ -16,6 +16,7 @@ import { envFiles } from "./env-files";
 import { ports } from "./ports";
 import { inputs } from "./inputs";
 import { botcard } from "./botcard";
+import { health } from "./health";
 
 /** 中文 (A45): the parts of the English reference, put together the same way. */
-export const zh: Shape = { ...common, ...settings, ...chat, ...threads, ...bot, ...npc, ...environment, ...connection, ...secrets, ...connectors, ...machines, ...tasks, ...terminals, ...envFiles, ...ports, ...inputs, ...botcard };
+export const zh: Shape = { ...common, ...settings, ...chat, ...threads, ...bot, ...npc, ...environment, ...connection, ...secrets, ...connectors, ...machines, ...tasks, ...terminals, ...envFiles, ...ports, ...inputs, ...botcard, ...health };

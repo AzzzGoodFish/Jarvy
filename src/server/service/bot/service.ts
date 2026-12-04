@@ -396,6 +396,7 @@ export class BotService {
   memory(id: string) { return this.get(id).memory; }
   /** Usage across every Bot since a time (A81), from each one's History. */
   usage(since: number) { return usageOverview(since, this.deps.store.bots.list().map(record => [record.id, this.memory(record.id).usage(since)] as const)); }
+  processHints() { return [...this.bots.values()].flatMap(bot => { const info = bot.agentRuntime.processInfo(); return info ? [info] : []; }); }
   /** A delivery reached a Bot (A41); the Bot responds to its urgency. */
   deliver(id: string, urgency: Urgency): void {
     if (this.closed || !this.deps.store.bots.get(id)) return;

@@ -1113,3 +1113,16 @@ Bundling the compute-node CLI inside `@goodfish/jarvy` forced every compute node
 Why: separating the server and compute-node CLIs makes compute-node installs near-instant with zero native dependencies, unifies onboarding around single-use pairing tokens across both `jarvy-node` and `jarvy-agent`, and relies on a single authorization mechanism (per-Bot grants) instead of overlapping host-access flags.
 
 Consequences: no database schema change and no new dependencies; existing `jarvy client` deployments migrate to `jarvy-node` (`~/.config/jarvy-node` or `--config-dir ~/.config/jarvy-client`).
+
+## A118 Local-only backend health observability, rolling logs, and pre-mortem sampling
+
+Running Jarvy with external CLI agent backends on memory-constrained VPS hosts requires diagnosing memory spikes, OOM/unclean restarts, event loop stalls, disk growth, and background network/sync errors directly from the UI without adding external monitoring stacks or cloud sync overhead.
+
+- **Local-only storage (`<dataDir>/health/` and `<dataDir>/logs/`)**: `HealthStore` persists 60 s memory/event-loop samples (`samples.jsonl`, 24 h rolling cap), throttled threshold/crash events (`events.jsonl`, 400-entry cap), and a clean-shutdown marker (`.health-marker`, recording an `unclean_shutdown` event on startup if the prior run did not finish graceful shutdown). `ServerLogger` captures redacted structured logs (`logs/server.jsonl`, 2 MB x 5 rotation, 7-day retention) including a reversible console tap for existing `[module]` warnings/errors. Neither directory is added to `CloudSync` upload paths or SQLite schemas.
+- **Process RSS & storage attribution (`infra/health/process-stats.ts`, `storage-scan.ts`, `service/health.ts`)**: reads host RAM/swap (`/proc/meminfo` with `node:os` fallback), inspects child process RSS via `/proc` (zero subprocess spawns) paired with optional `BotSession.processInfo()` hints to attribute CLI subprocess memory to specific Bots, tracks `monitorEventLoopDelay()`, and runs cached (10 min / on-demand) `statfs` + `<dataDir>` bucket scans.
+- **Authenticated API & Settings → System Health UI (`api/routes/health.ts`, `web/HealthSettings.tsx`, `web/health/MemoryChart.tsx`)**: exposes `GET /api/health/overview`, `GET /api/health/logs`, `POST /api/health/scan-storage`, and `GET /api/health/diagnostics` (redacted JSON snapshot) behind standard session auth, rendered in a dedicated Settings tab with a zero-dependency SVG 24 h memory trend, active process RSS list, storage breakdown, anomaly feed, and filterable log viewer.
+
+Why: keeping health telemetry in local rolling JSONL files avoids SQLite write contention, schema migrations, and S3 bandwidth while preserving pre-mortem memory trends across unexpected crashes and restarts.
+
+Consequences: no database schema change and no new dependencies; health data is host-local by design and does not transfer across stateless server replacements.
+

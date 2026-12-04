@@ -30,6 +30,7 @@ export class AgentRuntime implements RuntimePort {
   constructor(private readonly inbox: BotInbox, private readonly createSession: CreateSession,
     private readonly onStop?: () => Promise<void>, private readonly onHandoffCommit?: (continued: boolean, continues: number) => void) {}
   get activeRunId() { return this.runId; }
+  processInfo() { return this.session?.processInfo?.() ?? null; }
   private targetBackend(model: PreparedModel | undefined): string { return model?.backendKind ?? "pi"; }
   /** Current session context usage, used by `BotInbox` to attach a watermark when at/above threshold (A99).
    * Returns null when the active backend manages context compaction natively. */

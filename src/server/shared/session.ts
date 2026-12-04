@@ -40,5 +40,7 @@ export interface BotSession {
   promptTold(change: PromptChange): void;
   /** Appends a self-authored compaction checkpoint directly to the session (A99), dropping prior context. */
   handoff(summary: string, tokensBefore: number): void;
+  /** Optional active external subprocess metadata for System Health RSS attribution (A118). */
+  processInfo?(): { pid: number; kind: "cli" | "other"; label: string; startedAt: number } | null;
   dispose(): Promise<void>;
 }

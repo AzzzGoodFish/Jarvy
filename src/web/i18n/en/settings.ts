@@ -8,6 +8,7 @@ export const settings = {
   "settings.network": "Network",
   "settings.security": "Security",
   "settings.storage": "Storage",
+  "settings.health": "System Health",
   "settings.secrets": "Secrets",
   "settings.connectors": "Connectors",
   "settings.about": "About",
