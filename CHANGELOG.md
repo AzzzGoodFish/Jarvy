@@ -2,6 +2,22 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.25.0 — 2026-12-04
+
+The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
+
+### Added
+
+- **Local backend health observability, rolling logs, and System Health UI.** Added an in-process health collector tracking CPU/memory, event-loop lag, HTTP/SSE metrics, database/cloud storage status, active CLI processes, and an automatically rotated local rolling log file under `<data-dir>/logs/`, surfaced in a new **Settings → System Health** panel with live log viewing and diagnostics export.
+
+### Changed
+
+- **Read-only CLI model cards & capability-based `chat` tool filtering.** `Agent CLI` (`authType === "cli"`) provider views now hide Pi/HTTP-only editable fields, manual add, reset, and delete controls, presenting a clean read-only summary (model ID, context window, capabilities, and thinking-level mappings) while preserving the model enable toggle. Added a runtime `available(context)` predicate on `BotTool` so the `chat` gateway (`list`, `describe`, `call`) hides `context.handoff` for backends with native compaction; CLI system prompts omit `context.handoff`, and `AgyDriver` lockdown rules also deny `list_resources`, `read_resource`, and `manage_task`.
+
+### Fixed
+
+- **Windows PowerShell one-line device installer parsing and Schannel TLS revocation check.** `DeviceConnect` now pipes `curl.exe` output through `Out-String` before `[scriptblock]::Create(...)` so PowerShell 5.1/7 does not flatten the script into an invalid single line. `renderInstallPs1()` now passes `--ssl-no-revoke` alongside `--cacert` to avoid Schannel error 60 on self-signed root CAs without CRL/OCSP endpoints, and checks `$LASTEXITCODE` after each `curl.exe` download.
+
 ## 0.24.7 — 2026-12-04
 
 The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
