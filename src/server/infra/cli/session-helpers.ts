@@ -155,7 +155,7 @@ export function buildCliAssistantDraft(params: {
       output_tokens: params.usage.outputTokens,
       cache_read_tokens: params.usage.cacheReadTokens ?? 0,
       cache_write_tokens: 0,
-      total_tokens: params.usage.totalTokens ?? (params.usage.inputTokens + params.usage.outputTokens),
+      total_tokens: params.usage.inputTokens + (params.usage.cacheReadTokens ?? 0) + params.usage.outputTokens,
       ...(params.usage.thinkingTokens !== undefined ? { reasoning_tokens: params.usage.thinkingTokens } : {}),
       cost: { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 },
     }

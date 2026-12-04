@@ -57,6 +57,7 @@ export interface ComputePoolDeps {
   botName: (botId: string) => string;
   changed: () => void;
   onEnvironmentClosed?: (environmentId: string) => void;
+  onConnected?: (botId: string, env: WorkEnvironment) => Promise<void> | void;
   log?: (text: string) => void;
 }
 
@@ -199,6 +200,7 @@ export class ComputePool {
           placement.type,
         );
         this.connections.set(botId, env);
+        await this.deps.onConnected?.(botId, env);
       }
       return { placement, env };
     };

@@ -1,4 +1,5 @@
-import { posix } from "node:path";
+import { readFile, rm } from "node:fs/promises";
+import { join, posix } from "node:path";
 import { LocalWorkspace } from "../../infra/files/workspace.js";
 import { ChatError, type OutgoingFile } from "../../shared/chat.js";
 import { ATTACHMENT_MAX_BYTES } from "../../../contract/chat.js";
@@ -18,6 +19,7 @@ export interface WorkspaceTempOptions {
 
 export class Workspace implements WorkspacePort {
   private readonly local: LocalWorkspace;
+  private readonly pendingColdTemp = new Set<string>();
   constructor(
     cwd: string,
     private readonly current: () => WorkEnvironment,
@@ -29,18 +31,38 @@ export class Workspace implements WorkspacePort {
   async prepare() { await this.local.prepare(); }
   /** A file in the temporary directory of the environment the Bot works in, by the path it sees there.
    * When the Bot is in its own sandbox and the sandbox is stopped, writes to the control-plane workspace `temp/`
-   * directly without cold-booting the sandbox (readable immediately via `read` fast-path). */
+   * directly without cold-booting the sandbox (readable immediately via `read` fast-path and synced when the VM boots). */
   async writeTempFile(name: string, content: string, signal?: AbortSignal) {
     const env = this.current();
     if (env.local) return this.local.writeTempFile(name, content, signal);
     if (this.tempOptions?.isOwnSandbox?.() && !this.tempOptions?.isOwnSandboxRunning?.()) {
       await this.local.writeTempFile(name, content, signal);
+      this.pendingColdTemp.add(name);
       return `temp/${name}`;
     }
     const path = `${tempOf(env)}/${name}`;
     await env.mkdir(tempOf(env));
     await env.writeFile(path, content);
     return path;
+  }
+  /** Copies any cold-written control-plane `temp/` files into a newly connected remote sandbox and removes the local
+   * copy so `read` and `bash` observe the exact same `/workspace/temp/` state once the sandbox is warm. */
+  async syncColdTempTo(env: WorkEnvironment): Promise<void> {
+    if (env.local || this.pendingColdTemp.size === 0) return;
+    const names = [...this.pendingColdTemp];
+    const remoteTemp = tempOf(env);
+    await env.mkdir(remoteTemp).catch(() => {});
+    for (const name of names) {
+      const localPath = join(this.local.tempDir, name);
+      try {
+        const bytes = await readFile(localPath);
+        await env.writeFile(`${remoteTemp}/${name}`, bytes);
+        this.pendingColdTemp.delete(name);
+        await rm(localPath, { force: true }).catch(() => {});
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") this.pendingColdTemp.delete(name);
+      }
+    }
   }
   /** Puts a chat file into the Bot's environment: at `path`, or in temp/files/ under its own name (with part of its
    * id when another file has that name). Its contents come in pieces, so a file of gigabytes is never held whole.

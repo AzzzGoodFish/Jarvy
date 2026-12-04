@@ -1,4 +1,5 @@
 import type { EnvironmentKind } from "../../../contract/environment.js";
+import type { WorkEnvironment } from "../../shared/environment.js";
 import type { Urgency } from "../../shared/delivery.js";
 import type { ActivityCursor } from "../../shared/activity.js";
 import type { ToolDefinition } from "../../shared/tools.js";
@@ -46,6 +47,8 @@ export interface Workspace {
   home(): { kind: EnvironmentKind; cwd: string };
   /** Puts a chat file into that environment; returns its path there. */
   put(name: string, id: string, chunks: AsyncIterable<Uint8Array>, path?: string, signal?: AbortSignal): Promise<string>;
+  /** Syncs any cold-written control-plane `temp/` files into a newly connected remote sandbox so `read` and `bash` agree. */
+  syncColdTempTo?(env: WorkEnvironment): Promise<void>;
 }
 export interface Tools {
   bindSend(send: (chatId: string, message: OutgoingMessage) => Promise<SentMessage>): void;

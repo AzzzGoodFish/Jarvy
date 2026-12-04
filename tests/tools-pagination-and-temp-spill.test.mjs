@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -111,16 +112,21 @@ test("cold-start temp/ spill writes and reads without booting stopped remote san
   try {
     let sandboxRunning = false;
     let envCalls = 0;
+    const remoteFiles = new Map();
     const remoteEnv = {
       id: "vm-1",
       kind: "computer",
       local: false,
       cwd: "/workspace",
-      async exists() { envCalls++; return false; },
-      async head() { envCalls++; return Buffer.alloc(0); },
-      async readFile() { envCalls++; throw new Error("should not boot stopped VM"); },
-      async fileSize() { envCalls++; return null; },
-      async writeFile() { envCalls++; },
+      async exists(p) { envCalls++; return remoteFiles.has(p); },
+      async head(p, n) { envCalls++; return (remoteFiles.get(p) ?? Buffer.alloc(0)).subarray(0, n); },
+      async readFile(p) {
+        envCalls++;
+        if (!remoteFiles.has(p)) throw new Error("ENOENT: " + p);
+        return remoteFiles.get(p);
+      },
+      async fileSize(p) { envCalls++; return remoteFiles.has(p) ? remoteFiles.get(p).length : null; },
+      async writeFile(p, c) { envCalls++; remoteFiles.set(p, Buffer.from(c)); },
       async appendFile() { envCalls++; },
       async mkdir() { envCalls++; },
       async exec() { envCalls++; return { stdout: "", stderr: "", exitCode: 0 }; },
@@ -149,11 +155,14 @@ test("cold-start temp/ spill writes and reads without booting stopped remote san
     assert.match(resCold.text, /"hello":"world"/);
     assert.equal(envCalls, 0);
 
-    // 3. Sandbox becomes warm later: remote VM doesn't have temp/spill-1.json (temp excluded from S3 sync) -> falls back to local temp!
+    // 3. Sandbox becomes warm later: syncColdTempTo copies cold-written temp/ files into the VM and cleans local copy
     sandboxRunning = true;
-    const resWarmFallback = await readTool.execute({ path: "temp/spill-1.json" }, { toolCallId: "t2", cwd: "/workspace" });
-    assert.match(resWarmFallback.text, /"hello":"world"/);
-    assert.equal(envCalls, 1); // checked env.exists once, then fell back cleanly
+    await workspace.syncColdTempTo(remoteEnv);
+    assert.ok(remoteFiles.has("/workspace/temp/spill-1.json"));
+    assert.equal(existsSync(join(dir, "temp", "spill-1.json")), false);
+    const resWarmSynced = await readTool.execute({ path: "/workspace/temp/spill-1.json" }, { toolCallId: "t2", cwd: "/workspace" });
+    assert.match(resWarmSynced.text, /"hello":"world"/);
+    assert.ok(envCalls >= 1);
 
     // 4. Path traversal outside temp/ is never served by local fallback
     await assert.rejects(() => readTool.execute({ path: "temp/../secret.txt" }, { toolCallId: "t3", cwd: "/workspace" }), /ENOENT/);
@@ -175,7 +184,12 @@ test("JarvyMcpBridge spills oversized masked outputs to Bot temp/ with inline pr
       parameters: { type: "object", properties: {} },
       execute: async () => hugePayload,
     }],
-    workspaceTools: [],
+    workspaceTools: [{
+      name: "read",
+      description: "Read file",
+      parameters: { type: "object", properties: {} },
+      execute: async () => ({ text: `${"x".repeat(4200)}\n\n[50 more lines in file. Use offset=201 to continue.]` }),
+    }],
     secrets: {
       masker: () => ({
         empty: false,
@@ -206,6 +220,18 @@ test("JarvyMcpBridge spills oversized masked outputs to Bot temp/ with inline pr
     assert.equal(spilled.length, 1);
     assert.doesNotMatch(spilled[0].content, /TOPSECRET_12345/);
     assert.match(spilled[0].content, /\[REDACTED\]/);
+
+    // `read` already owns its own byte/line pagination and must NEVER be double-spilled by JarvyMcpBridge.
+    const readRes = await fetch(lease.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "read", arguments: {} } }),
+    });
+    const readBody = await readRes.json();
+    const readText = readBody.result.content[0].text;
+    assert.match(readText, /\[50 more lines in file\. Use offset=201 to continue\.\]/);
+    assert.doesNotMatch(readText, /Output truncated:/);
+    assert.equal(spilled.length, 1);
   } finally {
     lease.revoke();
     await bridge.close();

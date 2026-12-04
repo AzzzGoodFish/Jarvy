@@ -108,6 +108,7 @@ export class BotService {
       botName: id => deps.store.bots.get(id)?.name ?? id.slice(0, 8),
       changed: () => this.listChanged(),
       onEnvironmentClosed: id => deps.onEnvironmentClosed?.(id),
+      onConnected: (id, env) => this.bots.get(id)?.workspace.syncColdTempTo?.(env),
     });
     this.devices.setNodeOfflineHandler(id => this.compute.nodeDisconnected(id));
     this.computers = new Computers({ store: deps.store, compute: this.compute, changed: () => this.listChanged(), onEnvironmentClosed: id => deps.onEnvironmentClosed?.(id) });
