@@ -40,20 +40,30 @@ export function resolveEffectiveCliModel(
   return { modelId: map[best]!.trim(), thinkingLevel: best };
 }
 
+/** Bumped whenever CLI MCP attachment changes incompatibly (v2: workspace `.agents/mcp_config.json` eager tools).
+ * Resuming a pre-v2 `agy` conversation that embedded an ephemeral loopback port in `jarvy-bot.md` drops all MCP tools. */
+export const CLI_SESSION_SCHEMA_VERSION = 2;
+
 export interface PersistedCliSession {
   conversationId: string | null;
   modelId: string;
   updatedAt: number;
+  schemaVersion?: number;
 }
 
 export async function readPersistedCliSession(path: string): Promise<PersistedCliSession | null> {
   try {
     const parsed = JSON.parse(await readFile(path, "utf8")) as Partial<PersistedCliSession>;
-    if (typeof parsed.conversationId === "string" && parsed.conversationId.length > 0) {
+    if (
+      parsed.schemaVersion === CLI_SESSION_SCHEMA_VERSION
+      && typeof parsed.conversationId === "string"
+      && parsed.conversationId.length > 0
+    ) {
       return {
         conversationId: parsed.conversationId,
         modelId: typeof parsed.modelId === "string" ? parsed.modelId : "",
         updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+        schemaVersion: CLI_SESSION_SCHEMA_VERSION,
       };
     }
   } catch { /* no persisted session yet */ }
@@ -63,7 +73,7 @@ export async function readPersistedCliSession(path: string): Promise<PersistedCl
 export async function writePersistedCliSession(path: string, state: PersistedCliSession): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.tmp`;
-  await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+  await writeFile(tmp, JSON.stringify({ ...state, schemaVersion: CLI_SESSION_SCHEMA_VERSION }, null, 2), { mode: 0o600 });
   await rename(tmp, path);
 }
 
