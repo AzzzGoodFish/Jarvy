@@ -18,6 +18,9 @@ const LOCKED_HOST_TOOLS = [
   "read_url(*)",
   "execute_url(*)",
   "download_url(*)",
+  "list_resources",
+  "read_resource",
+  "manage_task",
 ];
 
 function agyBinary(): string {

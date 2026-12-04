@@ -36,6 +36,9 @@ export class Tools implements ToolsPort {
     this.context = new ToolContext(scope, () => this.send);
     this.tools = new Map([...EVERY_BOT, ...(scope.agent ? agentTools : [])].map(entry => [entry.name, entry]));
   }
+  private activeTools(): BotTool[] {
+    return [...this.tools.values()].filter(entry => !entry.available || entry.available(this.context));
+  }
   bindSend(send: (chatId: string, message: OutgoingMessage) => Promise<SentMessage>) { this.send = send; }
   definitions(): readonly ToolDefinition[] {
     return [{
@@ -48,10 +51,11 @@ export class Tools implements ToolsPort {
         signal?.throwIfAborted();
         if (raw.action === "list") {
           if (raw.tool !== undefined || raw.args !== undefined) throw new ChatError(400, "list does not accept tool or args");
-          return [...this.tools.values()].map(entry => ({ name: entry.name, description: entry.summary }));
+          return this.activeTools().map(entry => ({ name: entry.name, description: entry.summary }));
         }
-        const found = raw.tool ? this.tools.get(raw.tool) : undefined;
-        if (!found) throw new ChatError(400, unknownTool(raw.tool, [...this.tools.keys()]));
+        const candidate = raw.tool ? this.tools.get(raw.tool) : undefined;
+        const found = candidate && (!candidate.available || candidate.available(this.context)) ? candidate : undefined;
+        if (!found) throw new ChatError(400, unknownTool(raw.tool, this.activeTools().map(entry => entry.name)));
         if (raw.action === "describe") {
           if (raw.args !== undefined) throw new ChatError(400, "describe does not accept args");
           return { name: found.name, description: found.description, parameters: found.schema };

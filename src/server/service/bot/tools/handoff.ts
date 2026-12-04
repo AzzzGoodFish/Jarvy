@@ -78,5 +78,5 @@ export const handoffTools = [
         ? "Handoff recorded with continue=true. Ending this stage now and resuming immediately in the fresh context stage."
         : "Handoff recorded. Ending this stage now; the next message or task will start cleanly from this handoff.",
     };
-  }),
+  }, { available: context => context.scope.handoff.available() }),
 ];

@@ -42,6 +42,7 @@ export class AgentRuntime implements RuntimePort {
   /** Tool port for `context.handoff` (A99): validates threshold/caps and stages the handoff for immediate turn cutover. */
   handoffPort(): HandoffPort {
     return {
+      available: () => !this.session?.capabilities.nativeCompaction,
       check: wantContinue => {
         const raw = this.session?.context;
         const tokens = raw?.tokens ?? null, limit = raw?.contextWindow ?? 0;

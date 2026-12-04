@@ -93,6 +93,7 @@ export const settings: Part<typeof en> = {
   "card.enterId": "填写模型 ID",
   "card.use": "使用 {name}",
   "card.remove": "移除 {name}",
+  "card.text": "文本",
   "card.image": "图片",
   "card.reasoning": "推理",
   "card.capabilities": "能力",

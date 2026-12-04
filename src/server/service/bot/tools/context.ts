@@ -15,6 +15,8 @@ import type { ToolCall } from "./registry.js";
 
 /** Runtime check and staging hook for `context.handoff` (A99). */
 export interface HandoffPort {
+  /** False when the active backend manages context compaction natively (CLI backends). */
+  available(): boolean;
   check(wantContinue: boolean):
     | { ok: true }
     | { ok: false; code: "twice" | "too_early" | "continue_limit" | "native_compaction"; tokens: number | null; limit: number; threshold: number; maxContinues: number };

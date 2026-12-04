@@ -90,6 +90,7 @@ export const settings = {
   "card.enterId": "Enter the model ID",
   "card.use": "Use {name}",
   "card.remove": "Remove {name}",
+  "card.text": "Text",
   "card.image": "Image",
   "card.reasoning": "Thinking",
   "card.capabilities": "Capabilities",
