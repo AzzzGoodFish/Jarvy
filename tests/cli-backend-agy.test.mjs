@@ -101,7 +101,7 @@ test("AgyDriver parsers: models folding & thinkingLevelMap, /usage TSV, stream-j
     })),
     [
       { type: "text_delta", stepIndex: 1, delta: "Hello " },
-      { type: "usage", usage: { inputTokens: 4200, outputTokens: 15, cacheReadTokens: 1000, totalTokens: 4215 } },
+      { type: "usage", stepIndex: 1, usage: { inputTokens: 4200, outputTokens: 15, cacheReadTokens: 1000, totalTokens: 4215 } },
     ],
   );
   assert.deepEqual(
@@ -241,6 +241,16 @@ rl.on("line", async line => {
   } else if (text.includes("WAIT_ABORT")) {
     // Call hanging MCP tool and wait for SIGINT/abort.
     callMcp(3, "tools/call", { name: "chat", arguments: { action: "hang" } }).catch(() => {});
+  } else if (text.includes("NO_STEP_USAGE")) {
+    // Emulates an empty/cached turn where agy emits no step_update.usage and only echoes conversation-cumulative result.usage.
+    process.stdout.write(JSON.stringify({
+      event: "result", conversation_id: convId,
+      result: {
+        status: "SUCCESS",
+        response: "",
+        usage: { input_tokens: 187912, output_tokens: 12564, cache_read_tokens: 950031, total_tokens: 200476 },
+      },
+    }) + "\\n");
   } else {
     process.stdout.write(JSON.stringify({
       event: "step_update",
@@ -381,17 +391,23 @@ test("CliSession E2E: lazy spawn, MCP tool calls, warm reuse, idle eviction, --c
       assert.equal(session.capabilities.nativeCompaction, true);
       assert.equal(session.capabilities.supportsSteer, false);
 
-      // 2. Turn 1: spawns mock agy, calls MCP read tool, masks secret, records history & context (includes cache_read_tokens, not cumulative result sum).
+      // 2. Turn 1: spawns mock agy, calls MCP read tool, masks secret, records history & context (from step_update, ignoring cumulative result.usage).
       const res1 = await session.prompt("<batch>CALL_TOOLS</batch>");
       assert.equal(res1.outcome, "completed");
       assert.equal(session.sessionId, "conv-mock-001");
       assert.equal(session.context?.tokens, 5124);
       assert.equal(session.context?.contextWindow, 1_000_000);
-      assert.equal(history[1].usage.total_tokens, 9450);
+      assert.equal(history[1].usage.total_tokens, 5124);
+
+      // 2b. A turn with no step_update.usage must NOT spike context.tokens to agy's conversation-cumulative result.usage (e.g. 1,150,507).
+      const resEmpty = await session.prompt("<batch>NO_STEP_USAGE</batch>");
+      assert.equal(resEmpty.outcome, "completed");
+      assert.equal(session.context?.tokens, 5124);
+      assert.equal(history[3].usage, null);
       assert.ok(liveEvents.some(e => e.type === "tool_start" && e.name === "read"));
       assert.ok(liveEvents.some(e => e.type === "block_delta" && e.delta.includes("token=[REDACTED]")));
       assert.ok(!liveEvents.some(e => e.type === "block_delta" && e.delta.includes("SECRET_XYZ")));
-      assert.equal(history.length, 2);
+      assert.equal(history.length, 4);
       assert.equal(history[1].role, "assistant");
       assert.equal(history[1].model.id, "gemini-4-hydrogen");
 

@@ -17,7 +17,7 @@ export type CliStreamEvent =
   | { type: "init"; conversationId: string; model?: string }
   | { type: "text_delta"; stepIndex: number; delta: string }
   | { type: "thinking_delta"; stepIndex: number; delta: string }
-  | { type: "usage"; usage: CliUsage }
+  | { type: "usage"; stepIndex?: number; usage: CliUsage }
   | { type: "result"; conversationId?: string; status: "completed" | "interrupted" | "failed"; response?: string; error?: string; usage?: CliUsage };
 
 export interface CliSpawnParams {

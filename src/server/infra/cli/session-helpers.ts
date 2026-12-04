@@ -136,6 +136,27 @@ export function buildCliUserDraft(xml: string, driverId: string, conversationId:
   };
 }
 
+/** Sums per-step CLI usages collected within a single turn (ignoring conversation-cumulative `result.usage`). */
+export function sumCliUsages(usages: Iterable<CliUsage>): CliUsage | undefined {
+  let count = 0, inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, thinkingTokens = 0;
+  let hasThinking = false;
+  for (const u of usages) {
+    count++;
+    inputTokens += u.inputTokens;
+    outputTokens += u.outputTokens;
+    cacheReadTokens += u.cacheReadTokens ?? 0;
+    if (u.thinkingTokens !== undefined) { thinkingTokens += u.thinkingTokens; hasThinking = true; }
+  }
+  if (!count) return undefined;
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    ...(hasThinking ? { thinkingTokens } : {}),
+    totalTokens: inputTokens + cacheReadTokens + outputTokens,
+  };
+}
+
 export function buildCliAssistantDraft(params: {
   provider: string;
   modelId: string;
