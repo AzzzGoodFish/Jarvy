@@ -2,6 +2,15 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.24.3 — 2026-12-04
+
+The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
+
+### Fixed
+
+- **Cloud Sync streaming DB uploads (`encryptFileEnvelopeToFile` + `S3Client.putFile`).** Replaces full-buffer upload encryption and `fetch`/undici pre-buffering with streaming gzip + AES-256-GCM encryption to a temporary `.enc.part` file and backpressured `node:http(s)` streaming PUT (`createReadStream(64 KB).pipe(req)`), cutting 350 MB Bot `history.db` upload memory from ~1.69 GB (RAM + Swap) down to ~234 MB RSS with 0 MB Swap on 2 GB hosts.
+- **Skip unchanged Bot `history.db` snapshots during idle periodic sync and shutdown.** Tracks `size + mtimeNs + ino` across `history.db` and `history.db-wal` via `sqliteFileStamp()` (excluding `-shm` and `ctimeNs` touched by SQLite on read-only opens) so idle sync ticks and graceful restarts skip redundant full-database SQLite backups and SHA-256 scans.
+
 ## 0.24.2 — 2026-12-03
 
 The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
