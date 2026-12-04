@@ -2,6 +2,14 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.24.7 — 2026-12-04
+
+The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
+
+### Fixed
+
+- **Prevent 1M+ context spikes and cross-turn token double-counting in Antigravity CLI sessions.** `agy`'s `result.usage` reports cumulative totals across the entire conversation since step 1; `CliSession` now derives both live context window occupancy and per-turn History token usage strictly from per-step `step_update.usage` events (deduplicated by `stepIndex`), ignoring `result.usage`.
+
 ## 0.24.6 — 2026-12-04
 
 The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
