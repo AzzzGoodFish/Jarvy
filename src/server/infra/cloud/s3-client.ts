@@ -1,6 +1,8 @@
 import { createHash, createHmac } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { rm } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
@@ -280,6 +282,70 @@ export class S3Client {
     }
     if (!res.ok) throw await toS3Error(res, `PUT ${key}`);
     return { etag: this.extractVersion(res) };
+  }
+
+  /** Streams a local file to S3 via PUT using node:http(s) backpressure so multi-hundred-MB uploads stay ~10 MB in RAM. */
+  async putFile(
+    key: string,
+    filePath: string,
+    size: number,
+    payloadSha256: string,
+    options: { contentType?: string; signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<{ etag: string }> {
+    const { url, canonicalUri, canonicalQuery, host } = this.target(key);
+    const headers = this.signHeaders("PUT", canonicalUri, canonicalQuery, host, payloadSha256, {
+      "content-type": options.contentType ?? "application/octet-stream",
+      "content-length": String(size),
+    });
+    const timeoutMs = Math.max(this.timeoutMs, options.timeoutMs ?? 300_000);
+    const signal = combineSignals(timeoutMs, options.signal);
+    const requester = url.protocol === "https:" ? httpsRequest : httpRequest;
+    const { status, statusText, resHeaders, bodyText } = await new Promise<{
+      status: number;
+      statusText: string;
+      resHeaders: Record<string, string | string[] | undefined>;
+      bodyText: string;
+    }>((resolve, reject) => {
+      let settled = false;
+      const done = (
+        err: Error | null,
+        value?: { status: number; statusText: string; resHeaders: Record<string, string | string[] | undefined>; bodyText: string },
+      ) => {
+        if (settled) return;
+        settled = true;
+        if (err) reject(err);
+        else resolve(value!);
+      };
+      const req = requester(url, { method: "PUT", headers, signal }, res => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => { if (chunks.length < 16) chunks.push(chunk); });
+        res.on("end", () => done(null, {
+          status: res.statusCode ?? 0,
+          statusText: res.statusMessage ?? "",
+          resHeaders: res.headers,
+          bodyText: Buffer.concat(chunks).toString("utf8"),
+        }));
+        res.on("error", err => done(err));
+      });
+      const src = createReadStream(filePath, { highWaterMark: 64 * 1024 });
+      req.on("error", err => { src.destroy(); done(err); });
+      src.on("error", err => { req.destroy(err); done(err); });
+      src.pipe(req);
+    });
+    if (status === 412 || status === 409) {
+      throw new S3ConflictError(status, `S3 conditional PUT conflict on ${key} (${status}): ${bodyText.slice(0, 200)}`);
+    }
+    if (status < 200 || status >= 300) {
+      const code = extractTag(bodyText, "Code") ?? `HTTP_${status}`;
+      const msg = extractTag(bodyText, "Message") ?? (bodyText.slice(0, 240) || statusText);
+      throw new S3Error(status, code, `S3 PUT ${key} failed (${status} ${code}): ${msg}`);
+    }
+    const headerVal = (name: string): string | null => {
+      const raw = resHeaders[name];
+      return Array.isArray(raw) ? (raw[0] ?? null) : (raw ?? null);
+    };
+    const gen = this.isGcs ? headerVal("x-goog-generation")?.trim() : null;
+    return { etag: gen ? `gcs-gen:${gen}` : normalizeEtag(headerVal("etag")) };
   }
 
   async delete(key: string, signal?: AbortSignal): Promise<void> {

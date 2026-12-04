@@ -5,10 +5,10 @@ import { dirname, join, resolve } from "node:path";
 import type { AttachmentCloudMirror, CloudStorageConfig, CloudSyncStatus } from "../../shared/cloud-storage.js";
 import { runBounded } from "../../shared/shutdown.js";
 import { DATABASE_FILENAME, type Store } from "../storage/store.js";
-import { readInstallationIdFromDb, snapshotSqliteFile } from "../storage/snapshot.js";
+import { readInstallationIdFromDb, snapshotSqliteFile, sqliteFileStamp } from "../storage/snapshot.js";
 import { masterKey } from "../vault/master-key.js";
 import {
-  createVaultMeta, decryptEnvelope, deriveBotWorkspaceKey, encryptEnvelope, encryptEnvelopeAsync, encryptFileEnvelope,
+  createVaultMeta, decryptEnvelope, deriveBotWorkspaceKey, encryptEnvelope, encryptEnvelopeAsync, encryptFileEnvelopeToFile,
   hashFileSha256, isSafeCloudId, isValidSha256, openVaultMeta, type CloudVaultMeta,
 } from "./crypto.js";
 import { CloudLease } from "./lease.js";
@@ -47,6 +47,7 @@ export class CloudSync {
   private lastError: string | null = null;
   private readonly knownWorkspaceBlobs = new Set<string>();
   private readonly uploadedAttachments = new Set<string>();
+  private readonly histStamps = new Map<string, string>();
 
   constructor(
     private readonly config: CloudStorageConfig,
@@ -249,13 +250,7 @@ export class CloudSync {
       const bKey = botBlobKey(this.prefix, botId, f.sha256);
       blobGets[f.sha256] = { key: bKey, url: this.s3.presign("GET", bKey, 900) };
     }
-    return {
-      rev: manifest.rev,
-      manifestKey: botState.workspaceKey,
-      manifestUrl: this.s3.presign("GET", botState.workspaceKey, 900),
-      blobGets,
-      keyBase64: botKey.toString("base64"),
-    };
+    return { rev: manifest.rev, manifestKey: botState.workspaceKey, manifestUrl: this.s3.presign("GET", botState.workspaceKey, 900), blobGets, keyBase64: botKey.toString("base64") };
   }
 
   /** Signs Pre-signed PUT URLs for only the missing Bot-scoped workspace blobs + next manifest (A108/P0 #3). */
@@ -283,14 +278,7 @@ export class CloudSync {
     const nextRev = (botState.workspaceRev ?? 0) + 1;
     const mKey = manifestKey(this.prefix, botId, nextRev);
     const botKey = deriveBotWorkspaceKey(this.encryptionKey, botId);
-    return {
-      changed: true,
-      rev: nextRev,
-      manifestKey: mKey,
-      manifestUrl: this.s3.presign("PUT", mKey, 900),
-      blobPuts,
-      keyBase64: botKey.toString("base64"),
-    };
+    return { changed: true, rev: nextRev, manifestKey: mKey, manifestUrl: this.s3.presign("PUT", mKey, 900), blobPuts, keyBase64: botKey.toString("base64") };
   }
 
   /** Records a completed direct compute-node → S3 workspace push and refreshes the server's local workspace copy. */
@@ -372,6 +360,16 @@ export class CloudSync {
     this.log(`initialized encrypted cloud vault (installation ${installationId.slice(0, 8)}, kdf=${meta.kdf})`);
   }
 
+  private async uploadEncryptedFile(srcPath: string, objKey: string, key: Buffer): Promise<void> {
+    const tempEnc = `${srcPath}.enc.part`;
+    try {
+      const { size, sha256: encHash } = await encryptFileEnvelopeToFile(srcPath, tempEnc, key, objKey, true);
+      await this.s3.putFile(objKey, tempEnc, size, encHash);
+    } finally {
+      await rm(tempEnc, { force: true }).catch(() => {});
+    }
+  }
+
   private async syncMainDb(key: Buffer): Promise<boolean> {
     const dbPath = join(this.dataDir, DATABASE_FILENAME);
     if (!existsSync(dbPath)) return false;
@@ -384,7 +382,7 @@ export class CloudSync {
       this.lease.assertHeld();
       const nextRev = this.state.dbRev + 1;
       const objKey = this.k(`db/jarvy-e${this.lease.epoch}-r${nextRev}.db.enc`);
-      await this.s3.put(objKey, await encryptFileEnvelope(tempSnap, key, objKey, true));
+      await this.uploadEncryptedFile(tempSnap, objKey, key);
       this.state.dbKey = objKey;
       this.state.dbHash = hash;
       this.state.dbRev = nextRev;
@@ -418,7 +416,8 @@ export class CloudSync {
       const botState: CloudBotState = this.state.bots[botId] ?? { sessions: {} };
 
       const histPath = join(botDir, "history.db");
-      if (existsSync(histPath)) {
+      const stampBefore = existsSync(histPath) ? await sqliteFileStamp(histPath) : null;
+      if (stampBefore && (!botState.historyHash || this.histStamps.get(botId) !== stampBefore)) {
         const tempHist = join(this.dataDir, `.cloud-hist-${botId.slice(0, 8)}-${Date.now()}.sqlite`);
         try {
           await snapshotSqliteFile(histPath, tempHist);
@@ -427,22 +426,20 @@ export class CloudSync {
             this.lease.assertHeld();
             const rev = (botState.historyRev ?? 0) + 1;
             const objKey = this.k(`bots/${botId}/history-r${rev}.db.enc`);
-            await this.s3.put(objKey, await encryptFileEnvelope(tempHist, key, objKey, true));
-            botState.historyKey = objKey;
-            botState.historyHash = hash;
-            botState.historyRev = rev;
+            await this.uploadEncryptedFile(tempHist, objKey, key);
+            Object.assign(botState, { historyKey: objKey, historyHash: hash, historyRev: rev });
             this.state.bots[botId] = botState;
             await this.flushStateManifest();
             anyChanged = true;
           }
+          if ((await sqliteFileStamp(histPath)) === stampBefore) this.histStamps.set(botId, stampBefore);
         } finally {
           await rm(tempHist, { force: true }).catch(() => {});
         }
       }
 
       const sessDir = join(botDir, "agent", "pi", "sessions");
-      const sessFiles = await readdir(sessDir).catch(() => []);
-      for (const file of sessFiles) {
+      for (const file of await readdir(sessDir).catch(() => [])) {
         if (!file.endsWith(".jsonl")) continue;
         const bytes = await readFile(join(sessDir, file)).catch(() => null);
         if (!bytes) continue;
@@ -455,18 +452,16 @@ export class CloudSync {
         anyChanged = true;
       }
 
-    const wsResult = await syncWorkspaceUp({
-      s3: this.s3, key, prefix: this.prefix, botId, localDir: join(botDir, "workspace"),
-      prevRev: botState.workspaceRev ?? 0, ...(botState.workspaceDigest ? { prevDigest: botState.workspaceDigest } : {}),
-      knownBlobs: this.knownWorkspaceBlobs, assertHeld: () => this.lease.assertHeld(),
-    });
-    if (wsResult.changed && wsResult.manifest) {
-      botState.workspaceKey = wsResult.manifest;
-      botState.workspaceRev = wsResult.rev;
-      botState.workspaceDigest = wsResult.digest;
-      anyChanged = true;
-    }
-    this.state.bots[botId] = botState;
+      const wsResult = await syncWorkspaceUp({
+        s3: this.s3, key, prefix: this.prefix, botId, localDir: join(botDir, "workspace"),
+        prevRev: botState.workspaceRev ?? 0, ...(botState.workspaceDigest ? { prevDigest: botState.workspaceDigest } : {}),
+        knownBlobs: this.knownWorkspaceBlobs, assertHeld: () => this.lease.assertHeld(),
+      });
+      if (wsResult.changed && wsResult.manifest) {
+        Object.assign(botState, { workspaceKey: wsResult.manifest, workspaceRev: wsResult.rev, workspaceDigest: wsResult.digest });
+        anyChanged = true;
+      }
+      this.state.bots[botId] = botState;
     }
     return anyChanged;
   }
