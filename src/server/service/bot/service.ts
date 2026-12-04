@@ -142,7 +142,7 @@ export class BotService {
     const inbox = new BotInbox(id, store.runtime, chats, files, store.tasks, () => jobs.running(), () => runtime.contextUsage());
     runtime = new AgentRuntime(inbox, (setup, model, reference, activity, shouldEndTurn) =>
       createBotSession(model.backendKind, { store, bot: record, selection: model.selection, reference, credentials,
-        tools: setup.tools, systemPrompt: () => botPromptParts(setup, skills, { codemode: !model.backendKind || model.backendKind === "pi" }), onHistory: setup.onHistory, activity, live: event => live.event(event),
+        tools: setup.tools, systemPrompt: () => botPromptParts(setup, skills, { codemode: !model.backendKind || model.backendKind === "pi", handoff: !model.backendKind || model.backendKind === "pi" }), onHistory: setup.onHistory, activity, live: event => live.event(event),
         environment: () => this.environments.current(id, record.workspacePath), environmentName: () => this.environments.here(id, record.workspacePath).name,
         isOwnSandboxRunning: () => this.environments.isOwnSandboxRunning(id), writeTempFile: (name, content, signal) => workspace.writeTempFile(name, content, signal),
         jobs, secrets: this.deps.secrets.forBot(id), catalog: this.deps.catalog, onReply: this.deps.onReply, shouldEndTurn,

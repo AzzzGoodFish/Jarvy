@@ -167,15 +167,15 @@ export function ProviderEditor({ connection, preset, defaultName, saved = false,
           <div className="jv-section-actions">
             {custom && <Button type="button" variant="ghost" size="sm" disabled={busy || fetching || !url.trim() || !(key.trim() || connection?.configured)} onClick={() => void discover()}><DownloadIcon/>{t(fetching ? "editor.fetching" : "editor.fetch")}</Button>}
             {!isCli && selected > 0 && <Button type="button" variant="ghost" size="sm" disabled={busy || pending} onClick={() => void autoconfigure(drafts.filter(item => item.selected).map(item => item.key))}><SparklesIcon/>{t("editor.autoSelected")}</Button>}
-            <Button type="button" variant="ghost" size="sm" onClick={() => setDrafts([...drafts, draftModel(emptyModel(), true)])}><PlusIcon/>{t("editor.addManually")}</Button>
-            {connection && !custom && <Button type="button" variant="ghost" size="sm" disabled={busy || fetching || !!resetPlan} onClick={() => void askReset()}><RotateCcwIcon/>{t("editor.reset")}</Button>}
+            {!isCli && <Button type="button" variant="ghost" size="sm" onClick={() => setDrafts([...drafts, draftModel(emptyModel(), true)])}><PlusIcon/>{t("editor.addManually")}</Button>}
+            {connection && !custom && !isCli && <Button type="button" variant="ghost" size="sm" disabled={busy || fetching || !!resetPlan} onClick={() => void askReset()}><RotateCcwIcon/>{t("editor.reset")}</Button>}
           </div>
         </div>
         {resetPlan && <ResetConfirm plan={resetPlan} busy={busy} onCancel={() => setResetPlan(null)} onConfirm={() => void reset()}/>}
         {drafts.length > 6 && <div className="jv-models-filter"><label className="jv-search"><SearchIcon/><input aria-label={t("editor.filter")} placeholder={t("editor.filterPlaceholder")} value={query} onChange={event => setQuery(event.target.value)}/></label>
           <Button type="button" variant="ghost" size="sm" onClick={() => setDrafts(current => current.map(item => visible.includes(item) ? { ...item, selected: true } : item))}>{t("editor.selectVisible")}</Button></div>}
         {fetching && !custom && <p role="status" className="jv-hint">{t("editor.loadingCatalog")}</p>}
-        <div className="jv-model-cards">{visible.map(item => <ModelCard key={item.key} draft={item} protocol={protocol} onAutoconfig={choice => void autoconfigure([item.key], choice)} onChange={updated => setDrafts(current => current.map(row => row.key === item.key ? updated : row))} onRemove={() => { if (item.originalId) setRemoved(current => [...current, item.originalId!]); setDrafts(current => current.filter(row => row.key !== item.key)); }}/>)}</div>
+        <div className="jv-model-cards">{visible.map(item => <ModelCard key={item.key} draft={item} protocol={protocol} readOnly={isCli} onAutoconfig={choice => void autoconfigure([item.key], choice)} onChange={updated => setDrafts(current => current.map(row => row.key === item.key ? updated : row))} onRemove={() => { if (item.originalId) setRemoved(current => [...current, item.originalId!]); setDrafts(current => current.filter(row => row.key !== item.key)); }}/>)}</div>
         {!fetching && !drafts.length && <div className="jv-empty"><strong>{t("editor.empty")}</strong><span>{t(custom ? "editor.emptyCustom" : isCli ? "editor.emptyCli" : "editor.emptyBuiltin")}</span></div>}
       </section>
     </div>

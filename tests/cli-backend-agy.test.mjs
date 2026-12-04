@@ -131,6 +131,9 @@ test("AgyDriver parsers: models folding & thinkingLevelMap, /usage TSV, stream-j
   assert.equal(settings.allowNonWorkspaceAccess, false);
   assert.ok(settings.permissions.deny.includes("command(*)"));
   assert.ok(settings.permissions.deny.includes("read_file(*)"));
+  assert.ok(settings.permissions.deny.includes("list_resources"));
+  assert.ok(settings.permissions.deny.includes("read_resource"));
+  assert.ok(settings.permissions.deny.includes("manage_task"));
   assert.deepEqual(settings.permissions.allow, ["mcp(jarvy/*)"]);
 
   assert.equal(
@@ -347,12 +350,15 @@ test("CliSession E2E: lazy spawn, MCP tool calls, warm reuse, idle eviction, --c
     };
 
     let toolAborted = false;
+    let notifyHangStarted = () => {};
+    const hangStarted = new Promise(resolve => { notifyHangStarted = resolve; });
     const chatTool = {
       name: "chat",
       description: "Chat gateway",
       parameters: { type: "object", properties: { action: { type: "string" } } },
       execute(args, { signal }) {
         if (args.action === "hang") {
+          notifyHangStarted();
           return new Promise((_resolve, reject) => {
             signal?.addEventListener("abort", () => {
               toolAborted = true;
@@ -443,7 +449,7 @@ test("CliSession E2E: lazy spawn, MCP tool calls, warm reuse, idle eviction, --c
 
       // 6. Mid-turn abort cancels in-flight MCP tool call and resolves interrupted.
       const abortTurn = session.prompt("<batch>WAIT_ABORT</batch>");
-      await new Promise(r => setTimeout(r, 80));
+      await hangStarted;
       session.requestAbort();
       const res5 = await abortTurn;
       assert.equal(res5.outcome, "interrupted");

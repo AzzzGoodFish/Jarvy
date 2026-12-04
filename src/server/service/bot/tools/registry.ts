@@ -7,11 +7,25 @@ export interface ToolCall { toolCallId: string; signal?: AbortSignal }
 export type ToolDoc = string | { summary: string; detail: string };
 /** One tool behind the `chat` gateway (A37): its name, short list summary, full description, parameters and handler. The
  * gateway checks the arguments against the parameters before the handler runs, so the handler's are typed from them. */
-export interface BotTool { name: string; summary: string; description: string; schema: TSchema; run(args: unknown, context: ToolContext, call: ToolCall): unknown }
-export function tool<S extends TSchema>(name: string, doc: ToolDoc, schema: S, run: (args: Static<S>, context: ToolContext, call: ToolCall) => unknown): BotTool {
+export interface BotTool {
+  name: string;
+  summary: string;
+  description: string;
+  schema: TSchema;
+  /** Optional runtime predicate (e.g. backend capability check); when false, the gateway omits the tool. */
+  available?: (context: ToolContext) => boolean;
+  run(args: unknown, context: ToolContext, call: ToolCall): unknown;
+}
+export function tool<S extends TSchema>(
+  name: string,
+  doc: ToolDoc,
+  schema: S,
+  run: (args: Static<S>, context: ToolContext, call: ToolCall) => unknown,
+  options?: { available?: (context: ToolContext) => boolean },
+): BotTool {
   const summary = typeof doc === "string" ? doc : doc.summary;
   const description = typeof doc === "string" ? doc : doc.detail;
-  return { name, summary, description, schema, run: run as BotTool["run"] };
+  return { name, summary, description, schema, ...(options?.available ? { available: options.available } : {}), run: run as BotTool["run"] };
 }
 /** Parameter pieces several areas use. */
 export const None = Type.Object({}, { additionalProperties: false });

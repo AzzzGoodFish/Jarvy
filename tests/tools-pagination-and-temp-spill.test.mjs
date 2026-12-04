@@ -9,6 +9,7 @@ import { Workspace } from "../.test-dist/server/service/bot/workspace.js";
 import { fileTools } from "../.test-dist/server/infra/tools/files.js";
 import { JarvyMcpBridge } from "../.test-dist/server/infra/cli/mcp-bridge.js";
 import { botPromptParts } from "../.test-dist/server/service/bot/prompt.js";
+import { Tools } from "../.test-dist/server/service/bot/tools.js";
 import { chatTools } from "../.test-dist/server/service/bot/tools/chats.js";
 import { taskTools } from "../.test-dist/server/service/bot/tools/tasks.js";
 
@@ -238,14 +239,36 @@ test("JarvyMcpBridge spills oversized masked outputs to Bot temp/ with inline pr
   }
 });
 
-test("botPromptParts omits codemode for CLI backends and keeps it for Pi", () => {
+test("botPromptParts omits codemode and context.handoff for CLI backends and keeps them for Pi", () => {
   const setup = {
     identity: () => ({ name: "Jarvy", description: "Helper", persona: "", agent: false }),
     home: () => ({ kind: "computer", cwd: "/workspace" }),
   };
-  const piText = botPromptParts(setup, [], { codemode: true }).map(p => p.text).join("\n");
-  const cliText = botPromptParts(setup, [], { codemode: false }).map(p => p.text).join("\n");
+  const piText = botPromptParts(setup, [], { codemode: true, handoff: true }).map(p => p.text).join("\n");
+  const cliText = botPromptParts(setup, [], { codemode: false, handoff: false }).map(p => p.text).join("\n");
   assert.match(piText, /codemode/);
+  assert.match(piText, /context\.handoff/);
   assert.doesNotMatch(cliText, /codemode/);
+  assert.doesNotMatch(cliText, /context\.handoff/);
   assert.match(cliText, /to_file=true/);
+});
+
+test("Tools gateway hides context.handoff from list, describe, and call when unavailable", async () => {
+  const makeGateway = handoffAvailable => new Tools({
+    agent: false,
+    handoff: { available: () => handoffAvailable, request: () => {} },
+  }).definitions()[0];
+  const ctx = { toolCallId: "t1" };
+
+  const cliGateway = makeGateway(false);
+  const cliList = await cliGateway.execute({ action: "list" }, ctx);
+  assert.equal(cliList.some(entry => entry.name === "context.handoff"), false);
+  await assert.rejects(() => cliGateway.execute({ action: "describe", tool: "context.handoff" }, ctx), /Unknown chat tool/);
+  await assert.rejects(() => cliGateway.execute({ action: "call", tool: "context.handoff", args: { summary: "x" } }, ctx), /Unknown chat tool/);
+
+  const piGateway = makeGateway(true);
+  const piList = await piGateway.execute({ action: "list" }, ctx);
+  assert.equal(piList.some(entry => entry.name === "context.handoff"), true);
+  const piDesc = await piGateway.execute({ action: "describe", tool: "context.handoff" }, ctx);
+  assert.equal(piDesc.name, "context.handoff");
 });

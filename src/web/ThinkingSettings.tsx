@@ -21,6 +21,17 @@ export function supportedLevels(model: Pick<ConfiguredModel, "reasoning" | "thin
   if (!model.reasoning) return [t("thinking.level.off")];
   return LEVELS.filter(([level]) => modeOf(model.thinkingLevelMap, level) !== "unsupported").map(([, label]) => t(label));
 }
+export function mappedThinkingLevels(model: Pick<ConfiguredModel, "reasoning" | "thinkingLevelMap">): { level: Level; label: string; target: string }[] {
+  if (!model.reasoning) return [];
+  const out: { level: Level; label: string; target: string }[] = [];
+  for (const [level, key] of LEVELS) {
+    const mode = modeOf(model.thinkingLevelMap, level);
+    if (mode === "unsupported") continue;
+    const raw = model.thinkingLevelMap[level];
+    out.push({ level, label: t(key), target: typeof raw === "string" && raw ? raw : level });
+  }
+  return out;
+}
 
 export function ThinkingSettings({ model, api, onChange }: { model: ConfiguredModel; api: string; onChange: (patch: Partial<ConfiguredModel>) => void }) {
   const map = model.thinkingLevelMap;
