@@ -16,7 +16,12 @@ import {
 } from "../.test-dist/server/infra/cli/agy-driver.js";
 import { JarvyMcpBridge } from "../.test-dist/server/infra/cli/mcp-bridge.js";
 import { CliSession } from "../.test-dist/server/infra/cli/session.js";
-import { resolveEffectiveCliModel } from "../.test-dist/server/infra/cli/session-helpers.js";
+import {
+  CLI_SESSION_SCHEMA_VERSION,
+  readPersistedCliSession,
+  resolveEffectiveCliModel,
+  writePersistedCliSession,
+} from "../.test-dist/server/infra/cli/session-helpers.js";
 import { Store } from "../.test-dist/server/infra/storage/store.js";
 import { backendKindForConnection } from "../.test-dist/server/shared/cli-providers.js";
 
@@ -433,6 +438,32 @@ test("CliSession E2E: lazy spawn, MCP tool calls, warm reuse, idle eviction, --c
     if (prevBin === undefined) delete process.env.JARVY_AGY_BIN;
     else process.env.JARVY_AGY_BIN = prevBin;
     await bridge.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readPersistedCliSession ignores pre-v2 legacy sessions and round-trips v2 sessions", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jarvy-cli-sess-schema-"));
+  try {
+    const file = join(dir, "session.json");
+    // Legacy v0.24.0 / v0.24.1 session.json without schemaVersion must NOT be resumed.
+    writeFileSync(file, JSON.stringify({ conversationId: "legacy-conv-1", modelId: "gemini-4-neon-high", updatedAt: 1000 }));
+    assert.equal(await readPersistedCliSession(file), null);
+
+    // Explicit older schemaVersion is also rejected.
+    writeFileSync(file, JSON.stringify({ conversationId: "legacy-conv-2", modelId: "gemini-4-neon-high", updatedAt: 1000, schemaVersion: 1 }));
+    assert.equal(await readPersistedCliSession(file), null);
+
+    // writePersistedCliSession stamps CLI_SESSION_SCHEMA_VERSION and round-trips cleanly.
+    await writePersistedCliSession(file, { conversationId: "v2-conv-1", modelId: "gemini-4-neon-high", updatedAt: 2000 });
+    const loaded = await readPersistedCliSession(file);
+    assert.deepEqual(loaded, {
+      conversationId: "v2-conv-1",
+      modelId: "gemini-4-neon-high",
+      updatedAt: 2000,
+      schemaVersion: CLI_SESSION_SCHEMA_VERSION,
+    });
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
