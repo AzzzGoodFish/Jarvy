@@ -11,6 +11,7 @@ export const settings: Part<typeof en> = {
   "settings.network": "网络",
   "settings.security": "安全",
   "settings.storage": "存储",
+  "settings.health": "系统健康",
   "settings.secrets": "密钥",
   "settings.connectors": "连接器",
   "settings.about": "关于",

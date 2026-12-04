@@ -76,6 +76,7 @@ export interface AgentRuntime {
   reconfigure(operation: () => Promise<void>): Promise<void>;
   changeModel(model: PreparedModel): Promise<PreparedModel>;
   readonly activeRunId: string | null;
+  processInfo(): { pid: number; kind: "cli" | "other"; label: string; startedAt: number } | null;
 }
 export interface RuntimeSetup {
   identity: () => ReturnType<Identity["snapshot"]>;

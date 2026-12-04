@@ -79,6 +79,7 @@ export class CliSession implements BotSession {
   private spillSeq = 0;
   private lease!: McpBridgeLease;
   private child: ChildProcess | null = null;
+  private childStartedAt = 0;
   private stdoutReader: ReadlineInterface | null = null;
   private childModelId: string | null = null;
   private stoppingProcess: Promise<void> = Promise.resolve();
@@ -120,6 +121,7 @@ export class CliSession implements BotSession {
   get thinkingLevel(): string { return this.effectiveThinkingLevel; }
   get sessionId(): string { return this.conversationId ?? this.fallbackSessionId; }
   get sessionFile(): string { return this.statePath; }
+  processInfo() { return this.child?.pid ? { pid: this.child.pid, kind: "cli" as const, label: `${this.options.bot.name} (${this.options.driver.backendKind})`, startedAt: this.childStartedAt } : null; }
 
   static async create(options: CliSessionOptions): Promise<CliSession> {
     const connection = options.store.connections.get(options.selection.connectionId);
@@ -322,6 +324,7 @@ export class CliSession implements BotSession {
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child = proc;
+    this.childStartedAt = Date.now();
     this.childModelId = this.effectiveModelId;
 
     proc.stderr?.on("data", (chunk: Buffer) => {

@@ -1,0 +1,452 @@
+/* Settings → System Health (A118). Uses tokens.css scales exclusively. */
+
+.jv-health-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-20);
+}
+
+.jv-health-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-12);
+  flex-wrap: wrap;
+}
+
+.jv-health-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+  flex-wrap: wrap;
+}
+
+.jv-health-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+}
+
+.jv-health-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--ui-space-2) var(--ui-space-8);
+  border-radius: var(--ui-radius-full);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-xs);
+  font-weight: 500;
+  background: var(--ui-fill-secondary);
+  color: var(--ui-text-secondary);
+}
+
+.jv-health-badge[data-level="ok"] {
+  background: var(--ui-fill-success-subtle);
+  color: var(--ui-text-primary);
+}
+
+.jv-health-badge[data-level="warn"] {
+  background: var(--ui-fill-warning-subtle);
+  color: var(--ui-text-primary);
+}
+
+.jv-health-badge[data-level="critical"] {
+  background: color-mix(in oklch, var(--ui-fill-danger) 14%, transparent);
+  color: var(--ui-text-danger);
+}
+
+.jv-health-meta {
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-xs);
+  color: var(--ui-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.jv-health-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+}
+
+.jv-health-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--ui-space-12);
+  margin-bottom: var(--ui-space-12);
+}
+
+.jv-health-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-8);
+  padding: var(--ui-space-12);
+  border: 1px solid var(--ui-border-default);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg-elevated);
+}
+
+.jv-health-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+  width: 100%;
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-sm);
+}
+
+.jv-health-card-top code {
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-primary);
+}
+
+.jv-health-card-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+  font-size: var(--ui-text-xs);
+  color: var(--ui-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.jv-health-bar {
+  width: 100%;
+  height: var(--ui-space-6);
+  border-radius: var(--ui-radius-full);
+  background: var(--ui-fill-secondary);
+  overflow: hidden;
+}
+
+.jv-health-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--ui-radius-full);
+  background: var(--ui-fill-accent);
+  transition: width var(--ui-duration-fast) var(--ui-ease-out);
+}
+
+.jv-health-bar-fill[data-level="warn"] {
+  background: var(--ui-fill-warning);
+}
+
+.jv-health-bar-fill[data-level="critical"] {
+  background: var(--ui-fill-danger);
+}
+
+.jv-health-chart-wrap {
+  border: 1px solid var(--ui-border-default);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg-elevated);
+  padding: var(--ui-space-12);
+  margin-bottom: var(--ui-space-12);
+}
+
+.jv-health-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+  margin-bottom: var(--ui-space-8);
+  flex-wrap: wrap;
+}
+
+.jv-health-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-12);
+  flex-wrap: wrap;
+  font-size: var(--ui-text-xs);
+  color: var(--ui-text-secondary);
+}
+
+.jv-health-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-4);
+}
+
+.jv-health-legend-item code {
+  font-family: var(--ui-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-primary);
+}
+
+.jv-health-dot {
+  display: inline-block;
+  width: var(--ui-space-8);
+  height: var(--ui-space-8);
+  border-radius: var(--ui-radius-full);
+}
+
+.jv-health-dot[data-series="host"] { background: var(--ui-fill-accent); }
+.jv-health-dot[data-series="server"] { background: var(--ui-fill-success); }
+.jv-health-dot[data-series="cli"] { background: var(--ui-fill-warning); }
+
+.jv-health-chart-time {
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-xs);
+  color: var(--ui-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.jv-health-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.jv-health-grid {
+  stroke: var(--ui-border-weak);
+  stroke-width: 1;
+}
+
+.jv-health-axis {
+  fill: var(--ui-text-muted);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-2xs);
+}
+
+.jv-health-line {
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.jv-health-line[data-series="host"] { stroke: var(--ui-fill-accent); }
+.jv-health-line[data-series="server"] { stroke: var(--ui-fill-success); }
+.jv-health-line[data-series="cli"] { stroke: var(--ui-fill-warning); }
+
+.jv-health-point[data-series="host"] { fill: var(--ui-fill-accent); }
+.jv-health-point[data-series="server"] { fill: var(--ui-fill-success); }
+.jv-health-point[data-series="cli"] { fill: var(--ui-fill-warning); }
+
+.jv-health-cursor {
+  stroke: var(--ui-border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.jv-health-chart-empty,
+.jv-health-empty {
+  padding: var(--ui-space-16);
+  text-align: center;
+  font-size: var(--ui-text-sm);
+  color: var(--ui-text-muted);
+}
+
+.jv-health-proc-row {
+  justify-content: space-between;
+  gap: var(--ui-space-12);
+}
+
+.jv-health-proc-name {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.jv-health-proc-rss {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.jv-health-kind {
+  padding: var(--ui-space-2) var(--ui-space-6);
+  border-radius: var(--ui-radius-xs);
+  font-size: var(--ui-text-2xs);
+  line-height: var(--ui-leading-2xs);
+  background: var(--ui-fill-secondary);
+  color: var(--ui-text-secondary);
+}
+
+.jv-health-kind[data-kind="cli"] {
+  background: var(--ui-fill-warning-subtle);
+  color: var(--ui-text-primary);
+}
+
+.jv-health-disk-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ui-space-8);
+}
+
+.jv-health-storage-items {
+  margin-top: var(--ui-space-12);
+}
+
+.jv-health-storage-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 1.3fr) minmax(80px, 1fr) auto;
+  align-items: center;
+  gap: var(--ui-space-12);
+}
+
+.jv-health-storage-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ui-text-sm);
+}
+
+.jv-health-storage-bar-wrap {
+  height: var(--ui-space-6);
+  border-radius: var(--ui-radius-full);
+  background: var(--ui-fill-secondary);
+  overflow: hidden;
+}
+
+.jv-health-storage-bar {
+  display: block;
+  height: 100%;
+  border-radius: var(--ui-radius-full);
+  background: var(--ui-fill-accent);
+}
+
+.jv-health-event-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ui-space-4);
+}
+
+.jv-health-event-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+}
+
+.jv-health-event-msg {
+  margin: 0;
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-md);
+  color: var(--ui-text-primary);
+  word-break: break-word;
+}
+
+.jv-health-log-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+  margin-bottom: var(--ui-space-12);
+  flex-wrap: wrap;
+}
+
+.jv-health-level-group {
+  display: inline-flex;
+  border: 1px solid var(--ui-border-default);
+  border-radius: var(--ui-radius-sm);
+  overflow: hidden;
+  background: var(--ui-bg-subtle);
+}
+
+.jv-health-level-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-xs);
+  padding: var(--ui-space-6) var(--ui-space-8);
+  cursor: pointer;
+}
+
+.jv-health-level-btn[data-active] {
+  background: var(--ui-fill-primary);
+  color: var(--ui-text-on-primary);
+}
+
+.jv-health-select {
+  height: var(--ui-control-sm);
+  padding: 0 var(--ui-space-8);
+  border: 1px solid var(--ui-border-default);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-bg-elevated);
+  color: var(--ui-text-primary);
+  font-size: var(--ui-text-xs);
+}
+
+.jv-health-search {
+  flex: 1 1 160px;
+  min-width: 140px;
+  height: var(--ui-control-sm);
+}
+
+.jv-health-log-list {
+  border: 1px solid var(--ui-border-default);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg-elevated);
+  max-height: 360px;
+  overflow-y: auto;
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-sm);
+}
+
+.jv-health-log-row {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  gap: var(--ui-space-8);
+  padding: var(--ui-space-6) var(--ui-space-12);
+  border-bottom: 1px solid var(--ui-border-weak);
+  align-items: baseline;
+}
+
+.jv-health-log-row:last-child {
+  border-bottom: 0;
+}
+
+.jv-health-log-time {
+  color: var(--ui-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.jv-health-log-level {
+  font-weight: 600;
+  color: var(--ui-text-secondary);
+}
+
+.jv-health-log-level[data-level="warn"] {
+  color: var(--ui-fill-warning);
+}
+
+.jv-health-log-level[data-level="error"] {
+  color: var(--ui-text-danger);
+}
+
+.jv-health-log-mod {
+  color: var(--ui-text-accent);
+}
+
+.jv-health-log-msg {
+  color: var(--ui-text-primary);
+  word-break: break-word;
+}
+
+.jv-health-more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--ui-space-12);
+}
+
+@media (max-width: 640px) {
+  .jv-health-log-row {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .jv-health-log-mod {
+    display: none;
+  }
+  .jv-health-storage-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .jv-health-storage-bar-wrap {
+    display: none;
+  }
+}

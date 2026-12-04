@@ -16,6 +16,7 @@ import { CredentialCoordinator } from "./infra/credentials/coordinator.js";
 import { BotService } from "./service/bot/service.js";
 import { ConnectionService } from "./service/connection.js";
 import { CloudService } from "./service/cloud.js";
+import { HealthService } from "./service/health.js";
 import { UpdateService } from "./service/update.js";
 import { SecretService } from "./service/secrets.js";
 import { ConnectorService } from "./service/connectors.js";
@@ -27,6 +28,7 @@ import { EnvFileService } from "./service/env-files.js";
 import { Deliveries } from "./service/delivery/delivery.js";
 import { RuntimeFault } from "./shared/runtime.js";
 import { runBounded, type ShutdownStepOutcome } from "./shared/shutdown.js";
+import { currentJarvyVersion } from "./shared/version.js";
 import type { CloudStorageConfig, CloudSyncStatus } from "./shared/cloud-storage.js";
 import { CloudSync } from "./infra/cloud/sync.js";
 import { JarvyMcpBridge } from "./infra/cli/mcp-bridge.js";
@@ -59,6 +61,8 @@ export class Application {
   readonly cloud: CloudSync | null;
   /** Cloud storage observability & manual sync service for Settings → Storage (A109). */
   readonly storage: CloudService;
+  /** Local-only backend health observability, rolling logs, and bottleneck telemetry (A118). */
+  readonly health: HealthService;
   /** Release checker & safe flush-and-restart service (A113). */
   readonly update: UpdateService;
   private closing?: Promise<void>;
@@ -106,6 +110,15 @@ export class Application {
     this.account = new AccountService(store, createHash("sha256").update(dataDir).digest("hex").slice(0, 10));
     this.account.onSessionsRevoked(hashes => this.terminals.disconnectSessions(hashes));
     this.models = new ModelService(store, this.credentials, this.auth, id => this.bots.connectionChanged(id), catalog);
+    this.health = new HealthService({
+      dataDir,
+      version: currentJarvyVersion(),
+      botNames: () => new Map(store.bots.list().map(record => [record.id, record.name] as const)),
+      activeBots: () => this.bots.roster().filter(item => item.status.status === "running").length,
+      connectedDevices: () => this.bots.devices.list().filter(device => device.online).length,
+      processHints: () => this.bots.processHints(),
+      cloudStatus: () => this.cloudStatus(),
+    });
   }
   static async open(dataDir: string, options: { factory?: SessionFactory; onCompromised?: () => void; cloud?: CloudStorageConfig; startCloudSync?: boolean } = {}): Promise<Application> {
     await mkdir(resolve(dataDir), { recursive: true, mode: 0o700 });
@@ -149,7 +162,7 @@ export class Application {
     }
   }
   cloudStatus(): CloudSyncStatus { return this.cloud ? this.cloud.status() : { enabled: false }; }
-  start(): void { this.bots.start(); this.tasks.start(); this.models.startCatalog(); this.update.start(); }
+  start(): void { this.health.start(); this.bots.start(); this.tasks.start(); this.models.startCatalog(); this.update.start(); }
   /** Phase 2 shutdown: stops schedulers, expires waiting cards, drains active Bots/environments/devices within bounded budgets (A114). */
   closeServices(options?: { serviceTimeoutMs?: number; log?: (msg: string) => void }): Promise<ShutdownStepOutcome[]> {
     if (!this.servicesClosing) {
@@ -188,6 +201,7 @@ export class Application {
           outcomes.push(await runBounded("cloud.close", syncMs + releaseMs + 1_000, () => this.cloud!.close({ syncTimeoutMs: syncMs, releaseTimeoutMs: releaseMs }), log));
         }
         outcomes.push(await runBounded("store.close", 2_000, () => { this.store.close(); }, log));
+        this.health.stop(true);
         outcomes.push(await runBounded("runtime.lock.release", 2_000, () => this.release(), log));
         return outcomes;
       })();
