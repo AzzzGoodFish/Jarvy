@@ -20,7 +20,7 @@ import type { CliDriver, CliStreamEvent, CliUsage } from "./driver.js";
 import type { JarvyMcpBridge, McpBridgeLease } from "./mcp-bridge.js";
 import {
   buildCliAssistantDraft, buildCliUserDraft, prepareSpillFile, readPersistedCliSession, resolveEffectiveCliModel, stopCliProcess,
-  writePersistedCliSession,
+  sumCliUsages, writePersistedCliSession,
 } from "./session-helpers.js";
 
 const DEFAULT_IDLE_EVICT_MS = 5 * 60_000;
@@ -55,8 +55,7 @@ interface ActiveTurn {
   readonly openBlocks: Map<string, "text" | "thinking">;
   readonly textParts: string[];
   readonly thinkingParts: string[];
-  usage?: CliUsage;
-  sawStepUsage?: boolean;
+  readonly stepUsages: Map<number, CliUsage>;
   resolve(result: PromptResult): void;
 }
 
@@ -231,6 +230,7 @@ export class CliSession implements BotSession {
           openBlocks: new Map(),
           textParts: [],
           thinkingParts: [],
+          stepUsages: new Map(),
           resolve,
         };
         this.activeTurn = recordedTurn;
@@ -366,7 +366,7 @@ export class CliSession implements BotSession {
       return;
     }
     if (event.type === "usage") {
-      this.updateUsage(event.usage, turn, "step");
+      this.recordStepUsage(event.usage, turn, event.stepIndex);
       return;
     }
     if (!turn) return;
@@ -399,7 +399,6 @@ export class CliSession implements BotSession {
 
     if (event.type === "result") {
       if (event.conversationId) this.setConversationId(event.conversationId);
-      if (event.usage) this.updateUsage(event.usage, turn, "result");
       if (!turn.textParts.length && event.response) {
         turn.textParts.push(this.masked(event.response));
       }
@@ -415,9 +414,9 @@ export class CliSession implements BotSession {
     }
   }
 
-  private updateUsage(usage: CliUsage, turn: ActiveTurn | null, source: "step" | "result"): void {
-    if (turn) { turn.usage = usage; if (source === "step") turn.sawStepUsage = true; }
-    if (source === "result" && turn?.sawStepUsage) return;
+  /** Records one LLM step's usage and updates context occupancy (never fed conversation-cumulative `result.usage`). */
+  private recordStepUsage(usage: CliUsage, turn: ActiveTurn | null, stepIndex?: number): void {
+    if (turn) turn.stepUsages.set(stepIndex ?? turn.stepUsages.size, usage);
     const tokens = usage.inputTokens + (usage.cacheReadTokens ?? 0) + usage.outputTokens;
     if (tokens <= 0) return;
     this.lastContext = { tokens, contextWindow: this.contextWindow, percent: this.contextWindow > 0 ? (tokens / this.contextWindow) * 100 : null, stale: false };
@@ -481,7 +480,7 @@ export class CliSession implements BotSession {
       conversationId: this.conversationId,
       thinking: turn.thinkingParts.join(""),
       text: turn.textParts.join(""),
-      usage: turn.usage,
+      usage: sumCliUsages(turn.stepUsages.values()),
       result,
     }));
   }

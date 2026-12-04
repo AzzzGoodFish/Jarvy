@@ -235,7 +235,7 @@ export function parseAgyOutputLine(line: string): CliStreamEvent[] {
       }
     }
     const usage = parseUsageObject(body.usage);
-    if (usage) out.push({ type: "usage", usage });
+    if (usage) out.push({ type: "usage", stepIndex, usage });
     return out;
   }
 
