@@ -321,7 +321,7 @@ export class JarvyMcpBridge {
       return { jsonrpc: "2.0", id, error: { code: -32001, message: "No active turn for this session" } };
     }
 
-    const toolCallId = `mcp-${id ?? randomUUID()}`;
+    const toolCallId = `mcp-${id ?? "0"}-${randomUUID().slice(0, 6)}`;
     const combined = combineSignals(lease.turnAbort.signal, reqSignal);
     lease.observer?.onStart?.({ toolCallId, name, args: rawArgs });
     try {

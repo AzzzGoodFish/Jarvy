@@ -167,7 +167,8 @@ export class ComputePool {
     if (type === "vm") {
       const domain = `jarvy-vm-${botId.slice(0, 12)}`;
       reply = await this.deps.links.callRpc<EnsureReply>(node.id, "vm_ensure", {
-        botId, domain, limits, importWorkspace: pulled,
+        botId, domain, limits, importWorkspace: pulled.imported,
+        ...(pulled.downloadedPaths ? { syncPaths: pulled.downloadedPaths } : {}),
       }, 240_000);
     } else {
       const container = `jarvy-node-${botId.slice(0, 12)}`;
@@ -402,17 +403,17 @@ export class ComputePool {
     return stats;
   }
 
-  private async pullWorkspaceToNode(botId: string, deviceId: string): Promise<boolean> {
+  private async pullWorkspaceToNode(botId: string, deviceId: string): Promise<{ imported: boolean; downloadedPaths?: string[] }> {
     const cloud = this.deps.cloud;
-    if (!cloud) return false;
+    if (!cloud) return { imported: false };
     const signed = await cloud.presignWorkspacePull(botId);
-    if (!signed) return false;
-    const res = await this.deps.links.callRpc<{ skipped: boolean; rev: number; recovered: number }>(deviceId, "workspace_pull", {
+    if (!signed) return { imported: false };
+    const res = await this.deps.links.callRpc<{ skipped: boolean; rev: number; recovered: number; downloadedPaths?: string[] }>(deviceId, "workspace_pull", {
       botId, rev: signed.rev, manifestKey: signed.manifestKey, manifestUrl: signed.manifestUrl,
       blobGets: signed.blobGets, keyBase64: signed.keyBase64,
     }, 120_000);
     if (!res.skipped) this.log(`direct S3 workspace pull for ${botId.slice(0, 8)} → node: rev=${res.rev}${res.recovered ? `, recovered=${res.recovered}` : ""}`);
-    return !res.skipped;
+    return { imported: !res.skipped, ...(res.downloadedPaths ? { downloadedPaths: res.downloadedPaths } : {}) };
   }
 
   private scheduleWorkspacePush(botId: string, deviceId: string): void {

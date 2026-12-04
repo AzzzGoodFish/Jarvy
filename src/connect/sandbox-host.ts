@@ -147,9 +147,11 @@ export class SandboxHost {
         const wsDir = this.workspaceDir(botId);
         await mkdir(wsDir, { recursive: true, mode: 0o700 });
         const limits = params.limits && typeof params.limits === "object" ? params.limits as { memory?: number | null; cpus?: number | null } : undefined;
+        const syncPaths = Array.isArray(params.syncPaths) ? params.syncPaths.filter((p): p is string => typeof p === "string" && p.length > 0) : undefined;
         return this.vmHost.ensure({
           botId, domain: String(params.domain ?? `jarvy-vm-${botId.slice(0, 12)}`),
           limits, localWsDir: wsDir, importWorkspace: Boolean(params.importWorkspace),
+          ...(syncPaths ? { syncPaths } : {}),
         });
       }
       case "vm_stop": return this.vmHost.stop(String(params.domain ?? ""));

@@ -160,13 +160,13 @@ export async function pullDirectWorkspace(options: {
   manifestUrl: string;
   blobGets: Record<string, { key: string; url: string }>;
   keyBase64: string;
-}): Promise<{ skipped: boolean; rev: number; recovered: number }> {
+}): Promise<{ skipped: boolean; rev: number; recovered: number; downloadedPaths?: string[] }> {
   const { wsDir, metaPath, rev, manifestKey, manifestUrl, blobGets, keyBase64 } = options;
   const key = Buffer.from(keyBase64, "base64");
   const current = await scanDirectWorkspace(wsDir);
   const localMeta = await readLocalWsMeta(metaPath);
   if (localMeta && localMeta.rev === rev && localMeta.digest === current.digest) {
-    return { skipped: true, rev, recovered: 0 };
+    return { skipped: true, rev, recovered: 0, downloadedPaths: [] };
   }
 
   const res = await fetch(manifestUrl);
@@ -189,6 +189,7 @@ export async function pullDirectWorkspace(options: {
 
   const rootReal = await realpath(wsDir);
   const wanted = new Set<string>();
+  const downloadedPaths: string[] = [];
   for (const entry of manifest.files) {
     if (!SHA256_RE.test(entry.sha256)) continue;
     const dest = await resolveSafeDest(rootReal, entry.path);
@@ -207,9 +208,11 @@ export async function pullDirectWorkspace(options: {
     await writeFile(part, plain, { mode });
     await chmod(part, mode);
     await rename(part, dest);
+    downloadedPaths.push(entry.path);
   }
 
   // Prune stale non-ignored files not present in the new manifest.
+  let pruned = 0;
   const ignores = await loadIgnores(rootReal);
   const prune = async (dir: string): Promise<void> => {
     const items = await readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -223,12 +226,13 @@ export async function pullDirectWorkspace(options: {
         if (!left.length) await rm(full, { recursive: true, force: true });
       } else if (!wanted.has(rel)) {
         await rm(full, { force: true });
+        pruned++;
       }
     }
   };
   await prune(rootReal);
   await writeLocalWsMeta(metaPath, { rev: manifest.rev, digest: manifest.digest, updatedAt: Date.now() });
-  return { skipped: false, rev: manifest.rev, recovered };
+  return { skipped: downloadedPaths.length === 0 && pruned === 0, rev: manifest.rev, recovered, downloadedPaths };
 }
 
 /** Encrypts and uploads changed workspace blobs + manifest directly to S3 via Pre-signed PUT URLs. */
