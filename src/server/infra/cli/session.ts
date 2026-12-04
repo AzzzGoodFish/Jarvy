@@ -26,7 +26,8 @@ import {
 const DEFAULT_IDLE_EVICT_MS = 5 * 60_000;
 const DEFAULT_CONTEXT_WINDOW = 1_000_000;
 const MAX_STDERR_BYTES = 8 * 1024;
-const CLI_MAX_INLINE_BYTES = 7_500;
+const CLI_MAX_INLINE_BYTES = 9_200;
+const CLI_READ_MAX_BYTES = 8_800;
 
 export interface CliSessionOptions {
   store: Store;
@@ -55,6 +56,7 @@ interface ActiveTurn {
   readonly textParts: string[];
   readonly thinkingParts: string[];
   usage?: CliUsage;
+  sawStepUsage?: boolean;
   resolve(result: PromptResult): void;
 }
 
@@ -146,7 +148,7 @@ export class CliSession implements BotSession {
       options.secrets,
       session.envAnnouncer,
       {
-        maxInlineBytes: CLI_MAX_INLINE_BYTES,
+        maxInlineBytes: CLI_READ_MAX_BYTES,
         localTempDir: join(options.bot.workspacePath, "temp"),
         isOwnSandboxRunning: options.isOwnSandboxRunning,
       },
@@ -364,7 +366,7 @@ export class CliSession implements BotSession {
       return;
     }
     if (event.type === "usage") {
-      this.updateUsage(event.usage, turn);
+      this.updateUsage(event.usage, turn, "step");
       return;
     }
     if (!turn) return;
@@ -397,7 +399,7 @@ export class CliSession implements BotSession {
 
     if (event.type === "result") {
       if (event.conversationId) this.setConversationId(event.conversationId);
-      if (event.usage) this.updateUsage(event.usage, turn);
+      if (event.usage) this.updateUsage(event.usage, turn, "result");
       if (!turn.textParts.length && event.response) {
         turn.textParts.push(this.masked(event.response));
       }
@@ -413,33 +415,23 @@ export class CliSession implements BotSession {
     }
   }
 
-  private updateUsage(usage: CliUsage, turn: ActiveTurn | null): void {
-    if (turn) turn.usage = usage;
-    if (usage.inputTokens > 0) {
-      this.lastContext = {
-        tokens: usage.inputTokens,
-        contextWindow: this.contextWindow,
-        percent: this.contextWindow > 0 ? (usage.inputTokens / this.contextWindow) * 100 : null,
-        stale: false,
-      };
-    }
+  private updateUsage(usage: CliUsage, turn: ActiveTurn | null, source: "step" | "result"): void {
+    if (turn) { turn.usage = usage; if (source === "step") turn.sawStepUsage = true; }
+    if (source === "result" && turn?.sawStepUsage) return;
+    const tokens = usage.inputTokens + (usage.cacheReadTokens ?? 0) + usage.outputTokens;
+    if (tokens <= 0) return;
+    this.lastContext = { tokens, contextWindow: this.contextWindow, percent: this.contextWindow > 0 ? (tokens / this.contextWindow) * 100 : null, stale: false };
   }
 
   private setConversationId(id: string): void {
     if (!id || id === this.conversationId) return;
     this.conversationId = id;
-    void writePersistedCliSession(this.statePath, {
-      conversationId: id,
-      modelId: this.effectiveModelId,
-      updatedAt: Date.now(),
-    }).catch(() => {});
+    void writePersistedCliSession(this.statePath, { conversationId: id, modelId: this.effectiveModelId, updatedAt: Date.now() }).catch(() => {});
   }
 
   private closeOpenBlocks(turn: ActiveTurn | null): void {
     if (!turn) return;
-    for (const key of turn.openBlocks.keys()) {
-      this.options.live?.({ type: "block_end", key });
-    }
+    for (const key of turn.openBlocks.keys()) this.options.live?.({ type: "block_end", key });
     turn.openBlocks.clear();
   }
 

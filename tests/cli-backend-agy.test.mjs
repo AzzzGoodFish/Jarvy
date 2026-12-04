@@ -235,7 +235,7 @@ rl.on("line", async line => {
       result: {
         status: "SUCCESS",
         response: "READ=" + content,
-        usage: { input_tokens: 3900, output_tokens: 24, cache_read_tokens: 1200, total_tokens: 3924 },
+        usage: { input_tokens: 7000, output_tokens: 50, cache_read_tokens: 2400, total_tokens: 7050 },
       },
     }) + "\\n");
   } else if (text.includes("WAIT_ABORT")) {
@@ -381,12 +381,13 @@ test("CliSession E2E: lazy spawn, MCP tool calls, warm reuse, idle eviction, --c
       assert.equal(session.capabilities.nativeCompaction, true);
       assert.equal(session.capabilities.supportsSteer, false);
 
-      // 2. Turn 1: spawns mock agy, calls MCP read tool, masks secret, records history & context.
+      // 2. Turn 1: spawns mock agy, calls MCP read tool, masks secret, records history & context (includes cache_read_tokens, not cumulative result sum).
       const res1 = await session.prompt("<batch>CALL_TOOLS</batch>");
       assert.equal(res1.outcome, "completed");
       assert.equal(session.sessionId, "conv-mock-001");
-      assert.equal(session.context?.tokens, 3900);
+      assert.equal(session.context?.tokens, 5124);
       assert.equal(session.context?.contextWindow, 1_000_000);
+      assert.equal(history[1].usage.total_tokens, 9450);
       assert.ok(liveEvents.some(e => e.type === "tool_start" && e.name === "read"));
       assert.ok(liveEvents.some(e => e.type === "block_delta" && e.delta.includes("token=[REDACTED]")));
       assert.ok(!liveEvents.some(e => e.type === "block_delta" && e.delta.includes("SECRET_XYZ")));

@@ -8,7 +8,7 @@ import type { WorkspaceTool } from "../tools/workspace-types.js";
 const DEFAULT_PROTOCOL_VERSION = "2025-11-25";
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAX_INLINE_BYTES = 8 * 1024;
-const SPILL_PREVIEW_BYTES = 5_500;
+const SPILL_PREVIEW_BYTES = 7_000;
 const TOKEN_HEX_RE = /^[0-9a-f]{64}$/;
 
 export interface McpToolObserver {
@@ -432,7 +432,7 @@ function sliceUtf8Prefix(text: string, maxBytes: number): string {
 }
 
 async function applySpillLimit(lease: LeaseEntry, toolName: string, content: McpContentBlock[], signal: AbortSignal): Promise<McpContentBlock[]> {
-  if (!lease.spillOutput) return content;
+  if (!lease.spillOutput || toolName === "read") return content;
   const out: McpContentBlock[] = [];
   for (const block of content) {
     if (block.type !== "text" || !block.text) { out.push(block); continue; }
