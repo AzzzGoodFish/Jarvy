@@ -2,6 +2,16 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.24.6 — 2026-12-04
+
+The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
+
+### Fixed
+
+- **Accurate Antigravity CLI context window usage.** `CliSession` now computes `context.tokens` from per-step `step_update.usage` as `inputTokens + cacheReadTokens + outputTokens` (matching Pi's context accounting and avoiding inflation from cumulative `result.usage`), and includes `cacheReadTokens` in persisted turn `total_tokens`.
+- **Eliminate `read` double-truncation matryoshka & tune CLI inline budgets.** Calibrated CLI inline caps against `agy`'s measured `9,896 B` MCP truncation ceiling (`CLI_MAX_INLINE_BYTES = 9,200`, spillover preview `7,000 B`, `CLI_READ_MAX_BYTES = 8,800`), and exempted `read` from outer `JarvyMcpBridge` spillover so `read` output and its continuation footer are never re-spilled into `tool-read-*.txt`.
+- **Cold-to-warm `temp/` file sync.** Cold-written control-plane `temp/` files (created while a Bot's remote sandbox is stopped) are now automatically synced into `/workspace/temp/` via `ComputePool`'s `onConnected` hook before the first sandbox command runs, keeping `read` and `bash` views 100% consistent.
+
 ## 0.24.5 — 2026-12-04
 
 The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
