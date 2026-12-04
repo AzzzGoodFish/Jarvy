@@ -2,6 +2,16 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.24.5 — 2026-12-04
+
+The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
+
+### Fixed
+
+- **Floating Cat live tool-progress bubble SSE reconnect.** `useLiveTurn()` now adds exponential-backoff reconnect when `EventSource` enters `CLOSED` (e.g. HTTP `502`/`503` during a server restart), a 45 s heartbeat watchdog, and `online`/`visibilitychange`/`pageshow` recovery so the Cat's live tool bubble never stays permanently silent after a restart. `CliSession` also closes open thinking/text blocks before emitting `tool_start` and assigns collision-proof per-call `toolCallId`s.
+- **Pretty-print auto-spilled `.json` tool outputs.** Oversized JSON outputs automatically spilled to `temp/tool-*.json` are now formatted with 2-space indentation (`prepareSpillFile()`), matching explicit `to_file=true` exports so `read(offset, limit)` paginates line-by-line without hitting the single-line byte cap.
+- **Delta VM workspace sync (eliminate multi-GB re-imports on first command).** `pullDirectWorkspace()` now returns `skipped: true` when 0 files actually changed, and `vm_ensure` / `syncIn()` delta-tars only newly downloaded files into existing VMs without a recursive `chown -R`, eliminating 30–45 s delays on the first `bash` command after a control-plane restart.
+
 ## 0.24.4 — 2026-12-04
 
 The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
