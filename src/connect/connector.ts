@@ -125,6 +125,9 @@ export interface ConnectorOptions {
   log?(text: string): void;
 }
 
+const HEARTBEAT_INTERVAL_MS = 25_000;
+const TCP_KEEPALIVE_DELAY_MS = 15_000;
+
 /** Keeps the computer connected until `stop()`. A drop is retried after 1 s, doubling up to 30 s; an unpaired
  * computer, or a Jarvy that speaks another protocol, stops it. */
 export class Connector {
@@ -136,6 +139,7 @@ export class Connector {
   private paused = false;
   private wait = 1000;
   private timer: NodeJS.Timeout | null = null;
+  private heartbeat: NodeJS.Timeout | null = null;
   private id = "";
   private name = "";
   /** The daemon fetched last, checked again (without its body when unchanged) on every connection. */
@@ -150,10 +154,14 @@ export class Connector {
   start(): void { this.stopped = false; void this.connect(); }
   stop(): void {
     this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.stopHeartbeat();
     this.options.sandboxHost?.stop();
     this.killAll();
     this.socket?.close(1000, "stopped");
+  }
+  private stopHeartbeat(): void {
+    if (this.heartbeat) { clearInterval(this.heartbeat); this.heartbeat = null; }
   }
   /** The person pauses Bots' work here: running commands stop, and Jarvy is told to send none until resumed. */
   setPaused(paused: boolean): void {
@@ -174,7 +182,9 @@ export class Connector {
     let program: string;
     try { this.program = await daemon(this.options.server, this.options.trust, this.options.token, this.options.cache, this.program); program = this.program.path; }
     catch (error) { return this.retry(error instanceof Error ? error.message : String(error)); }
+    if (this.stopped) return;
     const sandboxInfo = this.options.sandboxHost ? await this.options.sandboxHost.probe(program) : undefined;
+    if (this.stopped) return;
     const url = new URL(DEVICE_PATH, this.options.server);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url, {
@@ -192,8 +202,22 @@ export class Connector {
       ...(url.protocol === "wss:" && this.options.trust.ca ? { ca: this.options.trust.ca } : {}),
     });
     this.socket = socket;
+    let alive = true;
     socket.on("open", () => {
       this.wait = 1000;
+      (socket as unknown as { _socket?: NetSocket })._socket?.setKeepAlive?.(true, TCP_KEEPALIVE_DELAY_MS);
+      this.stopHeartbeat();
+      this.heartbeat = setInterval(() => {
+        if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) { this.stopHeartbeat(); return; }
+        if (!alive) {
+          this.stopHeartbeat();
+          this.options.log?.("connection: heartbeat timed out; reconnecting");
+          socket.terminate();
+          return;
+        }
+        alive = false;
+        try { socket.ping(); } catch { socket.terminate(); }
+      }, HEARTBEAT_INTERVAL_MS);
       const capabilities = [...new Set([
         ...(this.options.capabilities ?? []),
         "host",
@@ -204,7 +228,10 @@ export class Connector {
       this.send({ t: "hello", protocol: DEVICE_PROTOCOL, platform: process.platform, arch: process.arch, home: homedir(), hostname: hostname(),
         shells: findShells(), client: this.options.client, capabilities, paused: this.paused, ...(sandboxInfo ? { sandbox: sandboxInfo } : {}) });
     });
+    socket.on("pong", () => { alive = true; });
+    socket.on("ping", () => { alive = true; });
     socket.on("message", (data: Buffer, binary: boolean) => {
+      alive = true;
       if (binary) {
         if (data.length < 4) return;
         const ch = data.readUInt32BE(0), body = data.subarray(4);
@@ -232,7 +259,7 @@ export class Connector {
     });
     socket.on("close", (code: number) => {
       this.killAll();
-      if (this.socket === socket) this.socket = null;
+      if (this.socket === socket) { this.stopHeartbeat(); this.socket = null; }
       if (code === 4003) { this.stopped = true; this.options.onStatus?.({ state: "unpaired" }); return; }
       if (code === 4001) { this.stopped = true; return; }
       if (code === 4000) { this.stopped = true; this.options.onStatus?.({ state: "offline", reason: "This computer connected again from another client", retryIn: 0 }); return; }
