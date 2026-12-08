@@ -77,13 +77,20 @@ export function promptChange(before: readonly PromptPart[], after: readonly Prom
 export class PromptLog {
   private adopted: readonly PromptPart[];
   private told: readonly PromptPart[];
-  constructor(now: () => readonly PromptPart[]) { this.adopted = this.told = now(); }
+  constructor(now: () => readonly PromptPart[], known?: readonly PromptPart[]) {
+    this.adopted = now();
+    this.told = known ?? this.adopted;
+  }
   /** The prompt every request goes out with, until a change is taken up. */
   get current(): string { return joinPrompt(this.adopted); }
+  /** The newest prompt parts the model knows about, for persisting across CLI session restarts. */
+  get parts(): readonly PromptPart[] { return this.told; }
   /** What to tell the model with the next batch: how the live prompt differs from the newest one it knows. */
   pending(now: () => readonly PromptPart[]): PromptChange | null { return promptChange(this.told, now()); }
   /** The model was told: the next change is measured from here. */
   sent(change: PromptChange): void { this.told = change.next; }
+  /** Resets the diff baseline (e.g. after native CLI compaction may have dropped earlier incremental notices). */
+  resetTold(baseline: readonly PromptPart[]): void { this.told = baseline; }
   /** A new model or a compaction: the live prompt goes out from now on, with nothing left to tell. */
   take(now: () => readonly PromptPart[]): void { this.adopted = this.told = now(); }
 }

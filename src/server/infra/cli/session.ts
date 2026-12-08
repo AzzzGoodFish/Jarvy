@@ -19,8 +19,8 @@ import { EnvironmentAnnouncer, workspaceTools } from "../tools/workspace.js";
 import type { CliDriver, CliStreamEvent, CliUsage } from "./driver.js";
 import type { JarvyMcpBridge, McpBridgeLease } from "./mcp-bridge.js";
 import {
-  buildCliAssistantDraft, buildCliUserDraft, prepareSpillFile, readPersistedCliSession, resolveEffectiveCliModel, stopCliProcess,
-  sumCliUsages, writePersistedCliSession,
+  buildCliAssistantDraft, buildCliUserDraft, isCompactionDrop, type PersistedCliSession, prepareSpillFile,
+  readPersistedCliSession, resolveEffectiveCliModel, stopCliProcess, sumCliUsages, writePersistedCliSession,
 } from "./session-helpers.js";
 
 const DEFAULT_IDLE_EVICT_MS = 5 * 60_000;
@@ -51,11 +51,8 @@ export interface CliSessionOptions {
 }
 
 interface ActiveTurn {
-  readonly abort: AbortController;
-  readonly openBlocks: Map<string, "text" | "thinking">;
-  readonly textParts: string[];
-  readonly thinkingParts: string[];
-  readonly stepUsages: Map<number, CliUsage>;
+  readonly abort: AbortController; readonly openBlocks: Map<string, "text" | "thinking">;
+  readonly textParts: string[]; readonly thinkingParts: string[]; readonly stepUsages: Map<number, CliUsage>;
   resolve(result: PromptResult): void;
 }
 
@@ -67,12 +64,9 @@ export class CliSession implements BotSession {
   private readonly statePath: string;
   private readonly envAnnouncer = new EnvironmentAnnouncer();
   private readonly prompts: PromptLog;
+  private readonly initialPromptParts: readonly PromptPart[];
   private readonly idleEvictMs: number;
   private selection: ModelSelection;
-  private effectiveModelId: string;
-  private effectiveThinkingLevel: string;
-  private providerName: string;
-  private contextWindow: number;
   private conversationId: string | null;
   private readonly fallbackSessionId: string;
   private registeredToolNames: string[] = [];
@@ -88,31 +82,24 @@ export class CliSession implements BotSession {
   private wantsAbort = false;
   private idleTimer?: ReturnType<typeof setTimeout>;
   private lastContext?: ContextUsage;
+  private lastContextTokens?: number;
   private disposed = false;
 
   private constructor(
     private readonly options: CliSessionOptions,
-    providerName: string,
-    contextWindow: number,
-    effectiveModelId: string,
-    effectiveThinkingLevel: string,
-    conversationId: string | null,
+    private providerName: string, private contextWindow: number,
+    private effectiveModelId: string, private effectiveThinkingLevel: string,
+    persisted: PersistedCliSession | null,
   ) {
-    this.capabilities = {
-      backendKind: options.driver.backendKind,
-      nativeCompaction: true,
-      supportsSteer: false,
-    };
+    this.capabilities = { backendKind: options.driver.backendKind, nativeCompaction: true, supportsSteer: false };
     this.agentDir = join(dirname(options.bot.workspacePath), "agent", `cli-${options.driver.id}`);
     this.statePath = join(this.agentDir, "session.json");
-    this.prompts = new PromptLog(options.systemPrompt);
+    this.conversationId = persisted?.conversationId ?? null;
+    this.prompts = new PromptLog(options.systemPrompt, this.conversationId ? (persisted?.promptParts ?? []) : undefined);
+    this.initialPromptParts = this.conversationId ? (persisted?.initialPromptParts ?? persisted?.promptParts ?? []) : this.prompts.parts;
+    this.lastContextTokens = persisted?.lastContextTokens;
     this.selection = { ...options.selection };
-    this.effectiveModelId = effectiveModelId;
-    this.effectiveThinkingLevel = effectiveThinkingLevel;
-    this.providerName = providerName;
-    this.contextWindow = contextWindow;
-    this.conversationId = conversationId;
-    this.fallbackSessionId = conversationId ?? `cli-${randomUUID()}`;
+    this.fallbackSessionId = this.conversationId ?? `cli-${randomUUID()}`;
     const envIdle = Number(process.env.JARVY_CLI_IDLE_MS);
     this.idleEvictMs = options.idleEvictMs ?? (Number.isFinite(envIdle) && envIdle >= 0 ? envIdle : DEFAULT_IDLE_EVICT_MS);
   }
@@ -140,7 +127,7 @@ export class CliSession implements BotSession {
       configured.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
       resolved.modelId,
       resolved.thinkingLevel,
-      persisted?.conversationId ?? null,
+      persisted,
     );
 
     const wsTools = workspaceTools(
@@ -246,6 +233,7 @@ export class CliSession implements BotSession {
       result = await resultPromise;
       outcome = result.outcome;
       await this.recordAssistantHistory(recordedTurn!, result);
+      if (outcome === "completed") this.persistSession();
       return result;
     } catch (error) {
       const message = this.masked(error instanceof Error ? error.message : String(error));
@@ -279,14 +267,14 @@ export class CliSession implements BotSession {
     this.contextWindow = configured.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
 
     if (modelChanged) {
-      this.prompts.take(this.options.systemPrompt);
+      if (!this.conversationId) this.prompts.take(this.options.systemPrompt);
       if (!this.activeTurn) await this.stopProcess(1_500);
     }
     return this.effectiveThinkingLevel;
   }
 
   promptChange(): PromptChange | null { return this.prompts.pending(this.options.systemPrompt); }
-  promptTold(change: PromptChange): void { this.prompts.sent(change); }
+  promptTold(change: PromptChange): void { this.prompts.sent(change); this.persistSession(); }
 
   handoff(_summary: string, _tokensBefore: number): void {
     // CLI backends own native compaction; handoff is a no-op if ever invoked directly.
@@ -422,13 +410,28 @@ export class CliSession implements BotSession {
     if (turn) turn.stepUsages.set(stepIndex ?? turn.stepUsages.size, usage);
     const tokens = usage.inputTokens + (usage.cacheReadTokens ?? 0) + usage.outputTokens;
     if (tokens <= 0) return;
+    const compacted = isCompactionDrop(this.lastContextTokens, tokens);
+    this.lastContextTokens = tokens;
+    if (compacted) {
+      this.prompts.resetTold(this.initialPromptParts);
+      this.persistSession();
+    }
     this.lastContext = { tokens, contextWindow: this.contextWindow, percent: this.contextWindow > 0 ? (tokens / this.contextWindow) * 100 : null, stale: false };
+  }
+
+  private persistSession(): void {
+    if (!this.conversationId) return;
+    void writePersistedCliSession(this.statePath, {
+      conversationId: this.conversationId, modelId: this.effectiveModelId, updatedAt: Date.now(),
+      initialPromptParts: this.initialPromptParts, promptParts: this.prompts.parts,
+      ...(this.lastContextTokens !== undefined ? { lastContextTokens: this.lastContextTokens } : {}),
+    }).catch(() => {});
   }
 
   private setConversationId(id: string): void {
     if (!id || id === this.conversationId) return;
     this.conversationId = id;
-    void writePersistedCliSession(this.statePath, { conversationId: id, modelId: this.effectiveModelId, updatedAt: Date.now() }).catch(() => {});
+    this.persistSession();
   }
 
   private closeOpenBlocks(turn: ActiveTurn | null): void {

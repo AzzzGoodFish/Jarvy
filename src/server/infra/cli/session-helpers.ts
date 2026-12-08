@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ConfiguredModel } from "../../../contract/models.js";
 import type { HistoryContent, HistoryDraft, JsonValue } from "../../shared/history.js";
+import type { PromptPart } from "../../shared/prompt.js";
 import type { PromptResult } from "../../shared/session.js";
 import type { CliUsage } from "./driver.js";
 
@@ -49,6 +50,30 @@ export interface PersistedCliSession {
   modelId: string;
   updatedAt: number;
   schemaVersion?: number;
+  /** Prompt parts frozen in the CLI conversation when it was originally created. */
+  initialPromptParts?: readonly PromptPart[];
+  /** Prompt parts last known by the persisted CLI conversation (so resumed conversations still receive `<instructions>` diffs after server upgrades or persona edits). */
+  promptParts?: readonly PromptPart[];
+  /** Last observed per-step context occupancy (tokens), used to detect native CLI compaction drops across restarts. */
+  lastContextTokens?: number;
+}
+
+/** Detects a native CLI compaction from a sharp per-step context token drop (>= 40% and >= 40k tokens shed from >= 60k). */
+export function isCompactionDrop(prevTokens: number | undefined, nextTokens: number): boolean {
+  return prevTokens !== undefined && prevTokens >= 60_000 && nextTokens > 0
+    && nextTokens <= prevTokens * 0.6 && prevTokens - nextTokens >= 40_000;
+}
+
+function parsePromptParts(raw: unknown): readonly PromptPart[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const parts: PromptPart[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return undefined;
+    const { name, text } = item as { name?: unknown; text?: unknown };
+    if (typeof name !== "string" || typeof text !== "string") return undefined;
+    parts.push({ name, text });
+  }
+  return parts;
 }
 
 export async function readPersistedCliSession(path: string): Promise<PersistedCliSession | null> {
@@ -59,11 +84,18 @@ export async function readPersistedCliSession(path: string): Promise<PersistedCl
       && typeof parsed.conversationId === "string"
       && parsed.conversationId.length > 0
     ) {
+      const initialPromptParts = parsePromptParts(parsed.initialPromptParts);
+      const promptParts = parsePromptParts(parsed.promptParts);
+      const lastContextTokens = typeof parsed.lastContextTokens === "number" && Number.isFinite(parsed.lastContextTokens) && parsed.lastContextTokens > 0
+        ? parsed.lastContextTokens : undefined;
       return {
         conversationId: parsed.conversationId,
         modelId: typeof parsed.modelId === "string" ? parsed.modelId : "",
         updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
         schemaVersion: CLI_SESSION_SCHEMA_VERSION,
+        ...(initialPromptParts ? { initialPromptParts } : {}),
+        ...(promptParts ? { promptParts } : {}),
+        ...(lastContextTokens !== undefined ? { lastContextTokens } : {}),
       };
     }
   } catch { /* no persisted session yet */ }
