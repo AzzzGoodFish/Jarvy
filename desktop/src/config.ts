@@ -1,8 +1,17 @@
 import { app, safeStorage } from "electron";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+
+/** Saved normal window geometry plus maximized state, restored on next launch. */
+export interface WindowState {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  maximized?: boolean;
+}
 
 /** What the client keeps (A96/A117), in its own folder: which Jarvy, the root certificate it accepted,
  * optional Stealth API Gate key, and the computer's token, encrypted by the OS keyring (`safeStorage`). */
@@ -16,12 +25,17 @@ export interface Config {
   token?: string;
   /** The computer's registered device environment id on Jarvy (A106). */
   deviceId?: string;
+  /** Preferred localhost port for DesktopBridge so origin-scoped localStorage persists across restarts. */
+  bridgePort?: number;
+  /** Last normal window geometry and maximized state. */
+  window?: WindowState;
   /** The close-to-tray notice was shown once. */
   theme?: "light" | "dark"; frame?: { background: string; symbol: string; height?: number }; pageFrame?: boolean; closeHint?: boolean;
 }
 
 const file = () => join(app.getPath("userData"), "config.json");
 let warnedPlaintext = false;
+let writeQueue: Promise<void> = Promise.resolve();
 
 export async function load(): Promise<Config | null> {
   let text: string;
@@ -30,14 +44,31 @@ export async function load(): Promise<Config | null> {
   try { const config = JSON.parse(text) as Config; return config.server ? config : null; } catch { return null; }
 }
 
-export async function save(config: Config): Promise<void> {
-  const dir = dirname(file());
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  await chmod(dir, 0o700).catch(() => {});
-  const part = `${file()}.part`;
-  await writeFile(part, JSON.stringify(config, null, 2), { mode: 0o600 });
-  await chmod(part, 0o600).catch(() => {});
-  await rename(part, file());
+/** Serialized atomic config write so concurrent theme/window updates never collide on Windows. */
+export function save(config: Config): Promise<void> {
+  const payload = JSON.stringify(config, null, 2);
+  const run = writeQueue.catch(() => {}).then(async () => {
+    const target = file(), dir = dirname(target);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await chmod(dir, 0o700).catch(() => {});
+    const part = `${target}.part`;
+    await writeFile(part, payload, { mode: 0o600 });
+    await chmod(part, 0o600).catch(() => {});
+    await rename(part, target);
+  });
+  writeQueue = run;
+  return run;
+}
+
+/** Synchronous atomic config flush used on `before-quit` so final window bounds are never lost on exit. */
+export function saveSync(config: Config): void {
+  const target = file(), dir = dirname(target);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try { chmodSync(dir, 0o700); } catch { /* ignore on Windows */ }
+  const part = `${target}.part`;
+  writeFileSync(part, JSON.stringify(config, null, 2), { mode: 0o600 });
+  try { chmodSync(part, 0o600); } catch { /* ignore on Windows */ }
+  renameSync(part, target);
 }
 
 export const seal = (secret: string) => {

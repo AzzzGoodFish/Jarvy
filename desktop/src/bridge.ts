@@ -14,6 +14,8 @@ import { connect as tlsConnect } from "node:tls";
  *   page JS) so other local browsers or processes on the machine cannot access the bridge port. */
 
 export const BRIDGE_HEADER = "x-jarvy-bridge";
+/** Stable non-ephemeral localhost port preferred by Jarvy Desktop so Chromium's origin-scoped localStorage survives restarts. */
+export const DEFAULT_BRIDGE_PORT = 27841;
 
 const HOP_HEADERS = new Set([
   "connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade",
@@ -57,6 +59,8 @@ export interface DesktopBridgeOptions {
   ca: string | null;
   /** Optional Stealth API Gate key sent in `X-Jarvy-Gate`. */
   gateKey: string | null;
+  /** Preferred localhost port (`0` or omitted uses an ephemeral port); falls back to `0` on `EADDRINUSE`/`EACCES`. */
+  port?: number;
 }
 
 export class DesktopBridge {
@@ -71,6 +75,10 @@ export class DesktopBridge {
     this.upstream = new URL(options.server);
     this.webRoot = resolve(options.webDir);
     this.hasBundledWeb = existsSync(join(this.webRoot, "index.html"));
+  }
+
+  get port(): number {
+    return this.listenPort;
   }
 
   get origin(): string {
@@ -92,15 +100,30 @@ export class DesktopBridge {
       (req, res) => this.handleHttp(req, res),
     );
     srv.on("upgrade", (req, socket, head) => this.handleUpgrade(req, socket as Socket, head));
-    await new Promise<void>((resolveListen, rejectListen) => {
-      srv.once("error", rejectListen);
-      srv.listen(0, "127.0.0.1", () => {
-        srv.off("error", rejectListen);
+    const listen = (port: number) => new Promise<void>((resolveListen, rejectListen) => {
+      const onError = (err: NodeJS.ErrnoException) => { srv.off("listening", onListening); rejectListen(err); };
+      const onListening = () => {
+        srv.off("error", onError);
         const addr = srv.address();
         this.listenPort = typeof addr === "object" && addr ? addr.port : 0;
         resolveListen();
-      });
+      };
+      srv.once("error", onError);
+      srv.once("listening", onListening);
+      srv.listen(port, "127.0.0.1");
     });
+    const preferred = Number.isInteger(this.options.port) && this.options.port! >= 1024 && this.options.port! <= 65535
+      ? this.options.port! : 0;
+    try {
+      await listen(preferred);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (preferred !== 0 && (code === "EADDRINUSE" || code === "EACCES")) {
+        await listen(0);
+      } else {
+        throw error;
+      }
+    }
     this.server = srv;
     return this.origin;
   }
