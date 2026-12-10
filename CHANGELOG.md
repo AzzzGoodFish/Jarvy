@@ -2,6 +2,14 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.26.1 — 2026-12-10
+
+The database stays at v39 when upgrading from 0.26.0. A server restart ends open terminal sessions.
+
+### Fixed
+
+- **OAuth token exchange bypassing `HTTPS_PROXY` after server restart.** Aligned `undici` to `8.12.4` (matching `@earendil-works/pi-coding-agent@1.9.0`) and initialized `configureHttp()` (`EnvHttpProxyAgent`) at `Application` startup and in `createRuntime()` rather than waiting for the first Pi Bot session, so OAuth sign-ins such as `google-ai-ultra` respect `HTTP_PROXY` / `HTTPS_PROXY` immediately after boot. OAuth failure logs also include safe network error codes (e.g. `UND_ERR_CONNECT_TIMEOUT`), and the npm publish workflow now triggers a best-effort `npmmirror` upstream sync.
+
 ## 0.26.0 — 2026-12-10
 
 The database stays at v39 when upgrading from 0.25.x. A server restart ends open terminal sessions.
