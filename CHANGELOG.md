@@ -2,6 +2,15 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.26.2 — 2026-12-10
+
+The database stays at v39 when upgrading from 0.26.1. A server restart ends open terminal sessions.
+
+### Fixed
+
+- **Pi session OOM on oversized legacy JSONL files & cloud sync memory bloat.** Pi sessions now automatically segment onto a fresh lightweight `.jsonl` file after compaction and `context.handoff` (rebuilding the live system prompt on the clean boundary while archiving the full previous segment under `sessions/archive/` and keeping `sessionId` continuous). Oversized legacy session files (`>= 4 MB`) are transparently rotated via two-pass streaming before `SessionManager.open()`, and Pi session cloud sync now uses stat-cached streaming SHA-256 and streaming encrypted uploads while skipping archived segments.
+- **Desktop window geometry, theme, and local preferences lost on restart.** `DesktopBridge` now prefers a stable non-ephemeral localhost port (`27841`, persisted in `config.json`, falling back to an ephemeral port only on conflict while keeping per-launch random bridge secrets) so Chromium's origin-scoped `localStorage` (theme, terminal theme, locale, drafts, sidebar state) survives restarts, and `window.jarvyDesktop.theme` provides a fallback on fresh origins. Desktop normal window bounds (`x`, `y`, `width`, `height`) and `maximized` state are now persisted with serialized atomic config writes, flushed synchronously on quit, and validated against connected displays on startup.
+
 ## 0.26.1 — 2026-12-10
 
 The database stays at v39 when upgrading from 0.26.0. A server restart ends open terminal sessions.
