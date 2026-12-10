@@ -1,13 +1,14 @@
 import { PiHistoryAdapter } from "./history.js";
 import type { HistoryDraft } from "../../shared/history.js";
 import { resolveThinking } from "./thinking.js";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, type ModelRuntime, SessionManager, SettingsManager, type AgentSession, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { Store } from "../storage/store.js";
 import type { Bot } from "../../shared/models.js";
 import { reportedContext, type ContextEntry } from "./context.js";
+import { readFirstLineSync, rotatePiSessionFile, SESSION_SEGMENT_THRESHOLD_BYTES } from "./session-segment.js";
 import { PromptLog, type PromptChange } from "../../shared/prompt-change.js";
 import type { PromptPart } from "../../shared/prompt.js";
 import { RuntimeFault, type BotPhase, type ContextUsage, type ModelSelection, type SessionRef } from "../../shared/runtime.js";
@@ -86,10 +87,12 @@ export class PiSession implements BotSession {
   private abortFailure?: Error;
   private result: PromptResult = { outcome: "completed" };
   private signature = "";
+  private _needsSegmentRotation = false;
   private readonly translator = new LiveTranslator();
   private readonly envAnnouncer = new EnvironmentAnnouncer();
   private prompts!: PromptLog;
   private constructor(private readonly options: SessionOptions, private readonly models: ModelRuntime, private readonly credentials: CurrentCredentials) {}
+  get needsSegmentRotation() { return this._needsSegmentRotation; }
   get context(): ContextUsage | undefined {
     // Pi's own figure is used only for the window; the size is what the model reported (context.ts).
     const usage = this.session.getContextUsage();
@@ -123,10 +126,27 @@ export class PiSession implements BotSession {
       throw new RuntimeFault("session_missing", "The session file is missing; check the run records before recovering.");
     if (exists) {
       let header: { type?: string; id?: string };
-      try { header = JSON.parse(readFileSync(sessionFile, "utf8").split("\n")[0]!); }
+      try { header = JSON.parse(readFirstLineSync(sessionFile)); }
       catch { throw new RuntimeFault("session_corrupt", "The session file can't be read."); }
       if (header.type !== "session" || !header.id || (reference.sessionId && header.id !== reference.sessionId))
         throw new RuntimeFault("session_mismatch", "The session file doesn't match this Bot.");
+      // Self-heal oversized legacy JSONL files in streaming mode before SessionManager.open() loads them into V8 heap.
+      const rotated = await rotatePiSessionFile({
+        sessionFile,
+        sessionsDir,
+        minBytes: SESSION_SEGMENT_THRESHOLD_BYTES,
+        onRelocate: next => store.runtime.relocateSession(bot.id, next),
+      });
+      if (rotated.rotated) {
+        sessionFile = rotated.nextFile;
+        console.log("[pi] session segmented (pre-open)", {
+          botId: bot.id,
+          beforeBytes: rotated.beforeBytes,
+          afterBytes: rotated.afterBytes,
+          droppedEntries: rotated.droppedEntries,
+          keptEntries: rotated.keptEntries,
+        });
+      }
     }
     const connection = store.connections.get(selection.connectionId);
     if (!connection) throw new RuntimeFault("connection_missing", "Connection not found", 404);
@@ -243,6 +263,7 @@ export class PiSession implements BotSession {
     if (event.type === "compaction_start") { this.options.activity("compacting"); console.log("[pi] compaction started", { botId: this.options.bot.id, reason: event.reason }); }
     // A compaction rewrote the conversation, so nothing cached is left to keep: take up the live prompt (A56).
     if (event.type === "compaction_end" && event.result && !event.aborted && !event.errorMessage) {
+      this._needsSegmentRotation = true;
       this.prompts.take(this.options.systemPrompt);
       this.envAnnouncer.reset();
       // What a notice said is out of the conversation too; a Bot has to read it again (A67).
@@ -335,8 +356,28 @@ export class PiSession implements BotSession {
   promptTold(change: PromptChange): void { this.prompts.sent(change); }
   handoff(summary: string, tokensBefore: number): void {
     this.session.sessionManager.appendCompaction(summary, null, tokensBefore, { handoff: true }, true);
+    this._needsSegmentRotation = true;
     this.prompts.take(this.options.systemPrompt);
     this.envAnnouncer.reset();
+  }
+  async rotateSegment(): Promise<void> {
+    const file = this.sessionFile;
+    this._needsSegmentRotation = false;
+    if (!existsSync(file)) return;
+    const rotated = await rotatePiSessionFile({
+      sessionFile: file,
+      sessionsDir: dirname(file),
+      onRelocate: next => this.options.store.runtime.relocateSession(this.options.bot.id, next),
+    });
+    if (rotated.rotated) {
+      console.log("[pi] session segmented", {
+        botId: this.options.bot.id,
+        beforeBytes: rotated.beforeBytes,
+        afterBytes: rotated.afterBytes,
+        droppedEntries: rotated.droppedEntries,
+        keptEntries: rotated.keptEntries,
+      });
+    }
   }
   async dispose(timeoutMs = 3_000): Promise<void> {
     this.requestAbort();

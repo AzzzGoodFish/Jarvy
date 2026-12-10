@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -8,12 +7,12 @@ import { DATABASE_FILENAME, type Store } from "../storage/store.js";
 import { readInstallationIdFromDb, snapshotSqliteFile, sqliteFileStamp } from "../storage/snapshot.js";
 import { masterKey } from "../vault/master-key.js";
 import {
-  createVaultMeta, decryptEnvelope, deriveBotWorkspaceKey, encryptEnvelope, encryptEnvelopeAsync, encryptFileEnvelopeToFile,
+  createVaultMeta, decryptEnvelope, deriveBotWorkspaceKey, encryptEnvelope, encryptFileEnvelopeToFile,
   hashFileSha256, isSafeCloudId, isValidSha256, openVaultMeta, type CloudVaultMeta,
 } from "./crypto.js";
 import { CloudLease } from "./lease.js";
 import {
-  applyCloudStateToDisk, cleanupStaleCloudTempFiles, LOCAL_SYNC_MARKER, restoreFromCloud, restoreMasterKeyFile,
+  applyCloudStateToDisk, cleanupStaleCloudTempFiles, LOCAL_SYNC_MARKER, restoreFromCloud, restoreMasterKeyFile, syncBotSessions,
   type CloudBotState, type CloudManifestState, type LocalSyncMarker,
 } from "./restore.js";
 import { S3Client } from "./s3-client.js";
@@ -29,7 +28,6 @@ export { restoreFromCloud };
 
 const MAX_KEPT_DB_SNAPSHOTS = 10;
 const DEFAULT_SYNC_INTERVAL_MS = 15_000;
-const sha256 = (buf: Buffer): string => createHash("sha256").update(buf).digest("hex");
 
 export class CloudSync {
   readonly s3: S3Client;
@@ -48,6 +46,7 @@ export class CloudSync {
   private readonly knownWorkspaceBlobs = new Set<string>();
   private readonly uploadedAttachments = new Set<string>();
   private readonly histStamps = new Map<string, string>();
+  private readonly sessStamps = new Map<string, string>();
 
   constructor(
     private readonly config: CloudStorageConfig,
@@ -438,19 +437,12 @@ export class CloudSync {
         }
       }
 
-      const sessDir = join(botDir, "agent", "pi", "sessions");
-      for (const file of await readdir(sessDir).catch(() => [])) {
-        if (!file.endsWith(".jsonl")) continue;
-        const bytes = await readFile(join(sessDir, file)).catch(() => null);
-        if (!bytes) continue;
-        const hash = sha256(bytes);
-        if (botState.sessions[file]?.sha256 === hash) continue;
-        this.lease.assertHeld();
-        const objKey = this.k(`bots/${botId}/sessions/${file}.enc`);
-        await this.s3.put(objKey, await encryptEnvelopeAsync(bytes, key, objKey, true));
-        botState.sessions[file] = { key: objKey, sha256: hash };
-        anyChanged = true;
-      }
+      if (await syncBotSessions({
+        botId, botDir, botState, stamps: this.sessStamps,
+        objectKey: file => this.k(`bots/${botId}/sessions/${file}.enc`),
+        assertHeld: () => this.lease.assertHeld(),
+        uploadFile: (srcPath, objKey) => this.uploadEncryptedFile(srcPath, objKey, key),
+      })) anyChanged = true;
 
       const wsResult = await syncWorkspaceUp({
         s3: this.s3, key, prefix: this.prefix, botId, localDir: join(botDir, "workspace"),

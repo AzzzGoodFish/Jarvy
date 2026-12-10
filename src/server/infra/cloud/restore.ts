@@ -232,3 +232,47 @@ export async function restoreFromCloud(
   await writeFile(join(targetDir, LOCAL_SYNC_MARKER), JSON.stringify(marker, null, 2), { mode: 0o600 });
   return { dbRev: cloudState.dbRev, bots: Object.keys(cloudState.bots).length, attachments };
 }
+
+/** Streams active top-level Pi `.jsonl` session files to S3 using a stat cache, and prunes archived segments
+ * that were rotated out of `sessions/` into `sessions/archive/`. */
+export async function syncBotSessions(options: {
+  botId: string;
+  botDir: string;
+  botState: CloudBotState;
+  stamps: Map<string, string>;
+  objectKey: (file: string) => string;
+  assertHeld: () => void;
+  uploadFile: (srcPath: string, objKey: string) => Promise<void>;
+}): Promise<boolean> {
+  const { botId, botDir, botState, stamps, objectKey, assertHeld, uploadFile } = options;
+  const sessDir = join(botDir, "agent", "pi", "sessions");
+  const activeFiles = new Set<string>();
+  let changed = false;
+  for (const file of await readdir(sessDir).catch(() => [])) {
+    if (!file.endsWith(".jsonl")) continue;
+    activeFiles.add(file);
+    const fullPath = join(sessDir, file);
+    const st = await stat(fullPath).catch(() => null);
+    if (!st?.isFile()) continue;
+    const stampKey = `${botId}/${file}`, stamp = `${st.size}:${st.mtimeMs}`;
+    if (botState.sessions[file]?.sha256 && stamps.get(stampKey) === stamp) continue;
+    const hash = await hashFileSha256(fullPath).catch(() => null);
+    if (!hash) continue;
+    if (botState.sessions[file]?.sha256 !== hash) {
+      assertHeld();
+      const objKey = objectKey(file);
+      await uploadFile(fullPath, objKey);
+      botState.sessions[file] = { key: objKey, sha256: hash };
+      changed = true;
+    }
+    stamps.set(stampKey, stamp);
+  }
+  for (const prev of Object.keys(botState.sessions)) {
+    if (!activeFiles.has(prev)) {
+      delete botState.sessions[prev];
+      stamps.delete(`${botId}/${prev}`);
+      changed = true;
+    }
+  }
+  return changed;
+}

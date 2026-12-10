@@ -183,12 +183,25 @@ export class AgentRuntime implements RuntimePort {
       if (staged && outcome !== "failed") await this.performHandoff(staged);
       else if (!this.stopping && this.session && this.model && this.session.capabilities.backendKind !== this.targetBackend(this.model)) {
         await this.ensureSession();
+      } else if (!this.stopping && this.session?.needsSegmentRotation && outcome !== "failed") {
+        await this.rotateSessionSegment();
       }
       this.update({ status: "idle", activity: null });
     }
   }
-  /** Appends a compaction checkpoint into the Bot's single session file, commits durable post-handoff notices in one
-   * SQLite transaction before disposal, then reopens the session on the fresh context stage (A99). */
+  /** Rotates a compacted session onto a fresh lightweight segment file and rebuilds the live system prompt. */
+  private async rotateSessionSegment(): Promise<void> {
+    const old = this.session;
+    if (!old?.rotateSegment) return;
+    this.session = undefined;
+    await old.dispose();
+    await old.rotateSegment().catch(error => {
+      console.error("[bot] session segment rotation failed after compaction", { botId: this.inbox.botId, error });
+    });
+    if (!this.stopping) await this.ensureSession();
+  }
+  /** Appends a compaction checkpoint, commits durable post-handoff notices in one SQLite transaction before
+   * disposal, rotates the session onto a fresh segment file, then reopens on the fresh context stage (A99). */
   private async performHandoff(staged: StagedHandoff): Promise<void> {
     const tokensBefore = this.session?.context?.tokens ?? 0;
     const nextContinues = staged.continue ? this.consecutiveContinues + 1 : 0;
@@ -198,6 +211,9 @@ export class AgentRuntime implements RuntimePort {
     const old = this.session;
     this.session = undefined;
     await old?.dispose();
+    await old?.rotateSegment?.().catch(error => {
+      console.error("[bot] session segment rotation failed after handoff", { botId: this.inbox.botId, error });
+    });
     console.log("[bot] context handoff completed", { botId: this.inbox.botId, tokensBefore, continued: staged.continue, continues: nextContinues });
     if (!this.stopping) await this.ensureSession();
   }
