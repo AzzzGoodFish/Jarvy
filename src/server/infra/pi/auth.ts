@@ -52,7 +52,17 @@ export class CredentialLogins {
       } catch (error) {
         flow.state = flow.controller.signal.aborted ? { phase: "cancelled" }
           : { phase: "error" };
-        if (!flow.controller.signal.aborted) console.error("[oauth] login failed", { connectionId: id, provider: connection.providerName, type: error instanceof Error ? error.constructor.name : "Error" });
+        if (!flow.controller.signal.aborted) {
+          const cause = error instanceof Error && error.cause && typeof error.cause === "object"
+            ? error.cause as { code?: unknown } : undefined;
+          const code = typeof cause?.code === "string" ? cause.code : undefined;
+          console.error("[oauth] login failed", {
+            connectionId: id,
+            provider: connection.providerName,
+            type: error instanceof Error ? error.constructor.name : "Error",
+            ...(code ? { code } : {}),
+          });
+        }
       } finally { flow.answer = undefined; }
     })();
     return this.status(id);

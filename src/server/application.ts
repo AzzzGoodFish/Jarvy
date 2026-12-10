@@ -1,6 +1,7 @@
 import { AccountService } from "./service/account/service.js";
 import { ModelService } from "./service/models/service.js";
 import { CredentialLogins } from "./infra/pi/auth.js";
+import { configureHttp } from "./infra/pi/http.js";
 import { User } from "./service/member.js";
 import { createHash } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
@@ -69,6 +70,7 @@ export class Application {
   private servicesClosing?: Promise<ShutdownStepOutcome[]>;
   private storageClosing?: Promise<ShutdownStepOutcome[]>;
   private constructor(readonly store: Store, readonly dataDir: string, private readonly release: () => Promise<void>, cloud: CloudSync | null, factory?: SessionFactory) {
+    configureHttp();
     this.cloud = cloud;
     this.storage = new CloudService(cloud);
     this.update = new UpdateService();

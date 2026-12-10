@@ -63,3 +63,9 @@ jobs:
             exit 0
           fi
           npm publish --provenance --access public
+
+      - name: Trigger npmmirror sync (best effort)
+        continue-on-error: true
+        run: |
+          PKG_NAME="$(node -p "require('./package.json').name")"
+          curl -fsS -X PUT --max-time 20 "https://registry-direct.npmmirror.com/${PKG_NAME}/sync?sync_upstream=true" || true

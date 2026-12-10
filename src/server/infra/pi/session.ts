@@ -17,7 +17,7 @@ import { ConnectionCredentials, CurrentCredentials } from "./credentials.js";
 import { installModel } from "./model.js";
 import { createRuntime } from "./providers.js";
 import type { ModelCatalog } from "./catalog.js";
-import { configureHttp } from "./http.js";
+import { configureHttp, HTTP_IDLE_TIMEOUT_MS } from "./http.js";
 import { Type, type TSchema } from "typebox";
 import { isToolMedia, type ToolDefinition } from "../../shared/tools.js";
 import type { LiveEvent } from "../../shared/live.js";
@@ -59,9 +59,6 @@ export interface SessionOptions {
    * should end immediately after the current tool batch's results are recorded. */
   shouldEndTurn?: () => boolean;
 }
-/** The longest we wait for one provider request (Pi's default is five minutes). */
-const HTTP_IDLE_TIMEOUT_MS = 900_000;
-
 export type { BotSession, PromptResult, SessionCapabilities };
 
 /** Room kept for compaction (A40): Pi's summary may use 80% of it, thinking included. Pi's 16k default left a model

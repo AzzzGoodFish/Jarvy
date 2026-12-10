@@ -1,13 +1,15 @@
 import { EventEmitter } from "node:events";
 import * as undici from "undici";
 
+/** The longest we wait for one provider request (Pi's default is five minutes). */
+export const HTTP_IDLE_TIMEOUT_MS = 900_000;
+
 /** The process-wide HTTP client the providers' fetch goes through (A40).
- * Pi's CLI sets this up itself, but the SDK does not, so Node's defaults applied: 300s for response headers and
- * between body chunks. A long-context request that took longer failed with "Request timed out." whatever the
- * provider timeout said. This mirrors Pi's own `configureHttpDispatcher` (1.2.0), which
- * the package does not export: same proxy handling, same undici for fetch and dispatcher. */
+ * Pi's CLI sets this up itself, but the SDK does not, and importing `undici` replaces Node's built-in
+ * `NODE_USE_ENV_PROXY` dispatcher with a plain `Agent` (no proxy). Installing `EnvHttpProxyAgent` once at startup
+ * and before any ModelRuntime/OAuth call ensures HTTP(S)_PROXY and long idle timeouts apply everywhere. */
 let configured = false;
-export function configureHttp(timeoutMs: number): void {
+export function configureHttp(timeoutMs = HTTP_IDLE_TIMEOUT_MS): void {
   if (configured) return;
   configured = true;
   const dispatcher = new undici.EnvHttpProxyAgent({ allowH2: false, proxyTunnel: true, headersTimeout: timeoutMs, bodyTimeout: timeoutMs,
