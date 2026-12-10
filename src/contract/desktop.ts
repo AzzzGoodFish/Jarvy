@@ -61,6 +61,8 @@ export interface JarvyDesktop {
   version: string;
   /** The real remote Jarvy server origin (e.g. `https://jarvy.example.com`) when served through the local Desktop UI bridge (A117). */
   serverOrigin?: string;
+  /** The last saved light or dark theme from the desktop client's config, used as fallback if localStorage is fresh. */
+  theme?: "light" | "dark";
   /** The window has no system title bar (0.1.2 on): the page draws the strip at the top. */
   frameless?: boolean;
   /** A system notification; choosing it brings the window forward and opens `chatId`. */

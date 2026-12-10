@@ -1,12 +1,12 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, screen, session, shell } from "electron";
 import { X509Certificate } from "node:crypto";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { call, Connector, fetchRoot, type Status } from "../../src/connect/connector.js";
 import { renderQrSvg } from "../../src/contract/qr.js";
 import { badge } from "./badge.js";
-import { BRIDGE_HEADER, DesktopBridge } from "./bridge.js";
-import { load, save, seal, unseal, type Config } from "./config.js";
+import { BRIDGE_HEADER, DEFAULT_BRIDGE_PORT, DesktopBridge } from "./bridge.js";
+import { load, save, saveSync, seal, unseal, type Config, type WindowState } from "./config.js";
 import { chinese, say } from "./text.js";
 import { icon, JarvyTray } from "./tray.js";
 import { pin } from "./trust.js";
@@ -21,7 +21,9 @@ let bridge: DesktopBridge | null = null;
 let connector: Connector | null = null, updater: DesktopUpdater | null = null, status: Status | { state: "signin" } = { state: "signin" }, paused = false, quitting = false, watching: NodeJS.Timeout | null = null;
 declare const JARVY_VERSION: string;
 const CAN_FRAME = process.platform !== "darwin", TITLEBAR = 51;
-let frameless = false, heard = false;
+const DEFAULT_WIDTH = 1280, DEFAULT_HEIGHT = 840, MIN_WIDTH = 380, MIN_HEIGHT = 520;
+let frameless = false, heard = false, trackingWindow = false;
+let windowStateTimer: NodeJS.Timeout | null = null;
 const pageOrigin = () => bridge ? bridge.origin : (config ? new URL(config.server).origin : null);
 const remoteOrigin = () => config ? new URL(config.server).origin : null;
 const currentGateKey = () => config?.gateKey ? unseal(config.gateKey) : null;
@@ -32,7 +34,7 @@ else {
   app.whenReady().then(start).catch(error => { dialog.showErrorBox("Jarvy", String(error)); app.quit(); });
 }
 app.on("window-all-closed", () => { /* The tray keeps it running; quitting is the tray's. */ });
-app.on("before-quit", () => { quitting = true; updater?.stop(); connector?.stop(); bridge?.close(); bridge = null; });
+app.on("before-quit", () => { persistWindowState(true); quitting = true; updater?.stop(); connector?.stop(); bridge?.close(); bridge = null; });
 
 async function start(): Promise<void> {
   if (process.platform === "win32") app.setAppUserModelId("com.goodfish.jarvy");
@@ -63,6 +65,7 @@ async function start(): Promise<void> {
 function ipc(): void {
   ipcMain.on("jarvy:origin", event => { event.returnValue = pageOrigin(); });
   ipcMain.on("jarvy:server-origin", event => { event.returnValue = remoteOrigin(); });
+  ipcMain.on("jarvy:initial-theme", event => { event.returnValue = config?.theme ?? null; });
   ipcMain.on("jarvy:version", event => { event.returnValue = JARVY_VERSION; });
   ipcMain.on("jarvy:frameless", event => { event.returnValue = event.sender === win?.webContents && frameless; });
   ipcMain.on("jarvy:client", event => {
@@ -152,9 +155,13 @@ async function openMain(): Promise<void> {
   const server = config!.server;
   const gateKey = currentGateKey();
   bridge?.close();
-  bridge = new DesktopBridge({ webDir: BUNDLED_WEB, server, ca: config!.ca, gateKey });
+  bridge = new DesktopBridge({ webDir: BUNDLED_WEB, server, ca: config!.ca, gateKey, port: config!.bridgePort ?? DEFAULT_BRIDGE_PORT });
   const localOrigin = await bridge.start();
   const activeBridge = bridge;
+  if (!config!.bridgePort && activeBridge.port > 0) {
+    config = { ...config!, bridgePort: activeBridge.port };
+    void save(config);
+  }
 
   // Inject the per-launch bridge secret exclusively from Electron's network layer (never exposed to page JS).
   session.defaultSession.webRequest.onBeforeSendHeaders(
@@ -172,22 +179,101 @@ async function openMain(): Promise<void> {
   if (token) connect(token); else watch();
 }
 
-function remake(): void {
-  if (!win) return;
-  const bounds = win.getBounds(), shown = win.isVisible(), url = win.webContents.getURL() || `${pageOrigin()}/`;
-  win.destroy(); win = null;
-  makeWindow(url, bounds, shown);
+function resolveWindowState(saved?: WindowState): WindowState {
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const rawWidth = Number.isFinite(saved?.width) ? Math.round(saved!.width) : DEFAULT_WIDTH;
+  const rawHeight = Number.isFinite(saved?.height) ? Math.round(saved!.height) : DEFAULT_HEIGHT;
+  const width = Math.max(MIN_WIDTH, rawWidth);
+  const height = Math.max(MIN_HEIGHT, rawHeight);
+  const maximized = saved?.maximized === true;
+  if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) {
+    const x = Math.round(saved!.x!), y = Math.round(saved!.y!);
+    const minVisX = Math.min(100, width), minVisY = Math.min(60, height);
+    const visible = screen.getAllDisplays().some(display => {
+      const area = display.workArea;
+      const overlapX = Math.min(x + width, area.x + area.width) - Math.max(x, area.x);
+      const overlapY = Math.min(y + Math.min(height, 120), area.y + area.height) - Math.max(y, area.y);
+      return overlapX >= minVisX && overlapY >= minVisY;
+    });
+    if (visible) return { x, y, width, height, maximized };
+  }
+  return {
+    width: Math.min(width, Math.max(MIN_WIDTH, workArea.width)),
+    height: Math.min(height, Math.max(MIN_HEIGHT, workArea.height)),
+    maximized,
+  };
 }
 
-function makeWindow(url: string, bounds?: Electron.Rectangle, shown = true): void {
-  frameless = CAN_FRAME && config?.pageFrame === true; heard = false;
-  win = new BrowserWindow({ width: bounds?.width ?? 1280, height: bounds?.height ?? 840, x: bounds?.x, y: bounds?.y, minWidth: 380, minHeight: 520, show: false, icon: ICON, title: "Jarvy", autoHideMenuBar: true,
+function captureWindowState(target: BrowserWindow | null): WindowState | null {
+  if (!target || target.isDestroyed() || target.isMinimized()) return null;
+  const normal = target.getNormalBounds();
+  return {
+    x: Math.round(normal.x),
+    y: Math.round(normal.y),
+    width: Math.max(MIN_WIDTH, Math.round(normal.width)),
+    height: Math.max(MIN_HEIGHT, Math.round(normal.height)),
+    maximized: target.isMaximized(),
+  };
+}
+
+function sameWindowState(a?: WindowState, b?: WindowState): boolean {
+  return a?.x === b?.x && a?.y === b?.y && a?.width === b?.width && a?.height === b?.height && !!a?.maximized === !!b?.maximized;
+}
+
+function persistWindowState(immediate = false): void {
+  if (!config) return;
+  const captured = trackingWindow ? captureWindowState(win) : null;
+  const changed = !!captured && !sameWindowState(config.window, captured);
+  if (changed) config = { ...config, window: captured };
+  if (immediate) {
+    const hadPending = windowStateTimer !== null;
+    if (windowStateTimer) { clearTimeout(windowStateTimer); windowStateTimer = null; }
+    if (changed || hadPending) {
+      try { saveSync(config); } catch { /* best-effort flush on exit */ }
+    }
+    return;
+  }
+  if (!changed) return;
+  if (windowStateTimer) clearTimeout(windowStateTimer);
+  windowStateTimer = setTimeout(() => {
+    windowStateTimer = null;
+    if (config) void save(config);
+  }, 300);
+}
+
+function remake(): void {
+  if (!win) return;
+  const state = captureWindowState(win) ?? config?.window, shown = win.isVisible(), url = win.webContents.getURL() || `${pageOrigin()}/`;
+  trackingWindow = false;
+  win.destroy(); win = null;
+  makeWindow(url, state, shown);
+}
+
+function makeWindow(url: string, overrideState?: WindowState, shown = true): void {
+  frameless = CAN_FRAME && config?.pageFrame === true; heard = false; trackingWindow = false;
+  const initial = resolveWindowState(overrideState ?? config?.window);
+  win = new BrowserWindow({
+    width: initial.width, height: initial.height,
+    ...(initial.x !== undefined && initial.y !== undefined ? { x: initial.x, y: initial.y } : {}),
+    minWidth: MIN_WIDTH, minHeight: MIN_HEIGHT, show: false, icon: ICON, title: "Jarvy", autoHideMenuBar: true,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#111113" : "#ffffff",
     ...(frameless ? { titleBarStyle: "hidden" as const, titleBarOverlay: { color: config!.frame?.background ?? (nativeTheme.shouldUseDarkColors ? "#282c34" : "#fcfdfe"),
       symbolColor: config!.frame?.symbol ?? (nativeTheme.shouldUseDarkColors ? "#b9c3d1" : "#5b6472"), height: config!.frame?.height ?? TITLEBAR } } : {}),
     webPreferences: { preload: join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
-  if (shown) win.once("ready-to-show", () => win?.show());
   const mine = win;
+  mine.once("ready-to-show", () => {
+    if (win !== mine) return;
+    if (shown) {
+      if (initial.maximized) mine.maximize();
+      mine.show();
+    }
+    trackingWindow = true;
+  });
+  const onGeometry = () => { if (win === mine && trackingWindow) persistWindowState(false); };
+  mine.on("resize", onGeometry);
+  mine.on("move", onGeometry);
+  mine.on("maximize", onGeometry);
+  mine.on("unmaximize", onGeometry);
   win.webContents.on("did-finish-load", () => {
     heard = false;
     if (frameless) setTimeout(() => { if (win === mine && frameless && !heard && config) { config = { ...config, pageFrame: false }; void save(config); remake(); } }, 8000);
@@ -204,6 +290,7 @@ function makeWindow(url: string, bounds?: Electron.Rectangle, shown = true): voi
   });
   win.on("close", event => {
     if (quitting) return;
+    if (win === mine && trackingWindow) persistWindowState(false);
     event.preventDefault(); win?.hide();
     if (!config?.closeHint && Notification.isSupported()) {
       new Notification({ title: say("stillRunning"), body: say("stillRunningBody"), icon: ICON }).show();

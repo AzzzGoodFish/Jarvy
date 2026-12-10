@@ -16,7 +16,7 @@ import { findMentions } from "../contract/mentions";
 import { DraftStore, draftKey, quoteMessage } from "./composer/drafts";
 import { useBotDirects } from "./bot/BotDirects";
 import { useTabBadge } from "./tabBadge";
-import { notifyDesktop, onOpenChatFromShell, useMobileBack } from "./desktop";
+import { desktop, notifyDesktop, onOpenChatFromShell, useMobileBack } from "./desktop";
 import { activityLabel, freeBotName, liveMembers } from "./members";
 import { useTranscript } from "./transcript/useTranscript";
 import { readUpTo, useMarkRead } from "./transcript/useMarkRead";
@@ -148,7 +148,7 @@ export function App() {
     setPhase("ready");
   }
   useEffect(() => {
-    applyTheme(localStorage.getItem("jarvy-theme") === "dark" ? "dark" : "light");
+    applyTheme((localStorage.getItem("jarvy-theme") ?? desktop()?.theme) === "dark" ? "dark" : "light");
     void api.me().then(user => loadData(user.username)).catch(() => setPhase("login"));
   }, []);
   useEffect(() => {
