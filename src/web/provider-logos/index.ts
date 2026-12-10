@@ -8,7 +8,7 @@ const FILES = import.meta.glob<string>("./*.svg", { query: "?raw", import: "defa
 const BRANDS: Record<string, string> = {
   "amazon-bedrock": "bedrock", "ant-ling": "antgroup", anthropic: "anthropic", antigravity: "antigravity", "antigravity-cli": "antigravity", azure: "azure", baseten: "baseten", cerebras: "cerebras",
   "cloudflare-ai-gateway": "cloudflare", "cloudflare-workers-ai": "cloudflare", deepseek: "deepseek", fireworks: "fireworks",
-  "github-copilot": "githubcopilot", google: "google", "google-vertex": "vertexai", groq: "groq", huggingface: "huggingface",
+  "github-copilot": "githubcopilot", google: "google", "google-ai-ultra": "google", "google-vertex": "vertexai", groq: "groq", huggingface: "huggingface",
   "kimi-coding": "kimi", meta: "meta", minimax: "minimax", "minimax-cn": "minimax", mistral: "mistral", moonshotai: "moonshot",
   "moonshotai-cn": "moonshot", nvidia: "nvidia", openai: "openai", "openai-codex": "openai", opencode: "opencode", "opencode-go": "opencode",
   openrouter: "openrouter", "qwen-token-plan": "qwen", "qwen-token-plan-cn": "qwen", "qwen-token-plan-individual": "qwen", together: "together",

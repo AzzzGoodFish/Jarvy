@@ -87,7 +87,7 @@ export class ModelConnectionRepository {
     const cliSpec = authType === "cli" ? cliProviderById(providerName) : undefined;
     if (authType === "cli" && !cliSpec) throw new ValidationError("Unsupported CLI provider");
     const api = input.api === undefined
-      ? (cliSpec?.api ?? (providerName === "openai-codex" ? "openai-codex-responses" : "openai-completions"))
+      ? (cliSpec?.api ?? (providerName === "openai-codex" ? "openai-codex-responses" : providerName === "google-ai-ultra" ? "google-interactions" : "openai-completions"))
       : requireText(input.api, "API", 80);
     if (!MODEL_APIS.has(api)) throw new ValidationError("Unsupported API protocol");
     const baseUrl = input.baseUrl === undefined ? "" : modelUrl(optionalText(input.baseUrl, "Base URL", 2048));

@@ -10,7 +10,7 @@ export function wrapRemoteTerminal(connection: Connection, term: RemoteTerminal,
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
-    try { connection.close(); } catch {}
+    void connection.close().catch(() => {});
     onCleanup?.();
   };
   const exited: Promise<PtyExit> = term.exited.then(
@@ -49,7 +49,7 @@ export async function openContainerPty(container: string, options: PtyOpenOption
     });
     return wrapRemoteTerminal(connection, term);
   } catch (error) {
-    connection.close();
+    await connection.close().catch(() => {});
     throw error;
   }
 }
@@ -76,7 +76,7 @@ export async function openDevicePty(links: DeviceLinks, deviceId: string, platfo
     });
     return wrapRemoteTerminal(connection, term);
   } catch (error) {
-    connection.close();
+    await connection.close().catch(() => {});
     throw error;
   }
 }
@@ -103,7 +103,7 @@ export async function openRemoteContainerPty(
     });
     return wrapRemoteTerminal(connection, term);
   } catch (error) {
-    connection.close();
+    await connection.close().catch(() => {});
     throw error;
   }
 }

@@ -33,12 +33,18 @@ export interface CliBackendStatus {
 }
 /** A model a Bot can be given, per connection, with the thinking levels it takes. */
 export interface BotModelGroup { id: string; name: string; models: { id: string; name: string; thinking: { levels: string[] }; thinkingLevelMap: Record<string, string | null> }[]; }
+/** An informational notice shown alongside an in-progress OAuth sign-in (e.g. provider terms). */
+export interface LoginNotice {
+  message: string;
+  links?: readonly { url: string; label?: string }[];
+}
 /** A subscription login in progress (OAuth): what to show the owner next. */
 export interface LoginState {
   phase: "idle" | "running" | "completed" | "cancelled" | "error";
   prompt?: { id: string; type: "select" | "text" | "secret" | "manual_code"; message: string; placeholder?: string; options?: readonly { id: string; label: string; description?: string }[] };
   event?: { type: "auth_url"; url: string; instructions?: string } | { type: "device_code"; userCode: string; verificationUri: string; intervalSeconds?: number; expiresInSeconds?: number }
     | { type: "info"; message: string; links?: readonly { url: string; label?: string }[] } | { type: "progress"; message: string };
+  notice?: LoginNotice;
 }
 /** One limit of a subscription as its provider reports it (A94): a rolling window of some hours, a day, a week or a
  * month, a credit balance, or the shared pool of a family of models. `remaining` is the part still left, 0 to 1. */
