@@ -40,6 +40,11 @@ export interface BotSession {
   promptTold(change: PromptChange): void;
   /** Appends a self-authored compaction checkpoint directly to the session (A99), dropping prior context. */
   handoff(summary: string, tokensBefore: number): void;
+  /** True when the session compacted since opening and should rotate to a fresh segment file at the next safe
+   * turn boundary (keeps the active JSONL small and rebuilds the live system prompt). */
+  readonly needsSegmentRotation?: boolean;
+  /** Rotates the persisted session file into a fresh lightweight segment after the session has been disposed. */
+  rotateSegment?(): Promise<void>;
   /** Optional active external subprocess metadata for System Health RSS attribution (A118). */
   processInfo?(): { pid: number; kind: "cli" | "other"; label: string; startedAt: number } | null;
   dispose(): Promise<void>;
