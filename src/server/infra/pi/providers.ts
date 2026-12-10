@@ -1,6 +1,7 @@
 import { ModelRuntime, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
 import type { Api, Model, Provider } from "@earendil-works/pi-ai";
 import { builtinProviders, googleAiUltraProvider } from "@earendil-works/pi-ai/providers/all";
+import { configureHttp } from "./http.js";
 
 const GOOGLE_AI_ULTRA_ID = "google-ai-ultra";
 let warnedPartialGoogleClient = false;
@@ -51,6 +52,7 @@ export function priceOwn<T extends Model<Api>>(providerId: string, model: T, lis
 
 /** Pi's model runtime with Jarvy's own providers and env overrides registered on it: every runtime Jarvy makes comes from here. */
 export async function createRuntime(options: CreateModelRuntimeOptions): Promise<ModelRuntime> {
+  configureHttp();
   const runtime = await ModelRuntime.create(options);
   const googleAiUltra = googleAiUltraOverrideProvider();
   if (googleAiUltra) runtime.registerNativeProvider(googleAiUltra);
