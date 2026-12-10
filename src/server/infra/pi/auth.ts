@@ -38,7 +38,13 @@ export class CredentialLogins {
         const runtime = await createRuntime({ credentials: scoped, modelsPath: null, allowModelNetwork: false, refreshOnCreate: false, signal: flow.controller.signal });
         await runtime.login(connection.providerName, authType, {
           signal: flow.controller.signal,
-          notify: event => { flow.state.event = event; },
+          notify: event => {
+            if (event.type === "info") {
+              flow.state.notice = { message: event.message, ...(event.links?.length ? { links: event.links } : {}) };
+              return;
+            }
+            flow.state.event = event;
+          },
           prompt: prompt => this.prompt(flow, prompt),
         }, { getDeviceId: () => this.store.account.installationDeviceId() });
         flow.state = { phase: "completed" };

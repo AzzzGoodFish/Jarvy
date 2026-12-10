@@ -213,6 +213,10 @@ a.jv-list-row:focus-visible { outline: 2px solid var(--jv-focus); outline-offset
 .jv-auth-input { display: grid; width: 100%; gap: var(--ui-space-8); }
 .jv-auth-input > [data-slot="button"] { justify-self: start; }
 .jv-auth-flow p { font-size: var(--ui-text-base); }
+.jv-auth-flow .jv-auth-info { display: grid; gap: var(--ui-space-6); width: 100%; padding: var(--ui-space-12) var(--ui-space-16); border: 1px solid var(--jv-line); border-radius: var(--ui-radius-md); background: var(--jv-field); color: var(--jv-muted); }
+.jv-auth-flow .jv-auth-info p { margin: 0; font-size: var(--ui-text-md); line-height: 1.5; }
+.jv-auth-links { display: flex; flex-wrap: wrap; gap: var(--ui-space-8); font-size: var(--ui-text-md); line-height: 1.5; }
+.jv-auth-links a { color: var(--jv-text); text-decoration: underline; text-underline-offset: 2px; word-break: break-word; }
 .jv-auth-input .jv-auth-note { font-size: var(--ui-text-md); color: var(--jv-muted); }
 .jv-auth-flow code { display: inline-block; padding: var(--ui-space-4) var(--ui-space-8); margin-left: var(--ui-space-4); border: 1px solid var(--jv-line); border-radius: var(--ui-radius-sm); background: var(--jv-field); }
 

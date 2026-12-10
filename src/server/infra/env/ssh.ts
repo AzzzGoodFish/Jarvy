@@ -107,7 +107,7 @@ export function sshEnvironment(id: string, access: SshAccess, directory: string,
   const { connection } = sshConnection({ ...target(access, access.alias), ...files, ...(onLog ? { onLog } : {}) });
   return overDurable(id, kind, new RemoteExecutionEnv({ connection, id: `${kind}:${id}`, cwd: directory }), {
     passEnv: false, temp,
-    close: () => { connection.close(); rmSync(folder, { recursive: true, force: true }); },
+    close: () => { void connection.close().catch(() => {}); rmSync(folder, { recursive: true, force: true }); },
   });
 }
 
@@ -122,7 +122,7 @@ export function openSshFs(id: string, access: SshAccess, cwd: string, home: stri
     cwd,
     home,
     separator: "/",
-    close: () => { connection.close(); rmSync(folder, { recursive: true, force: true }); },
+    close: () => { void connection.close().catch(() => {}); rmSync(folder, { recursive: true, force: true }); },
   });
 }
 
@@ -146,7 +146,7 @@ export async function openSshPty(id: string, access: SshAccess, options: PtyOpen
     });
     return wrapRemoteTerminal(connection, term, cleanup);
   } catch (error) {
-    connection.close();
+    await connection.close().catch(() => {});
     cleanup();
     throw classify(error, access, access.password ? "password" : "key");
   }

@@ -1,8 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Api, Model, Provider } from "@earendil-works/pi-ai";
-import { builtinProviders, getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/all";
-import { allProviders, ownProviders, priceOwn } from "./providers.js";
+import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/all";
+import { allProviders, ownProviders, piBuiltinProviders, priceOwn } from "./providers.js";
 import type { ProviderOption } from "../../../contract/models.js";
 
 /** pi.dev's model catalog: every provider's chat models, the same entries Pi bundles. */
@@ -108,7 +108,7 @@ export class ModelCatalog {
     }
   }
   private apply(): void {
-    const builtin = builtinProviders().map(provider => {
+    const builtin = piBuiltinProviders().map(provider => {
       const entries = this.entries(provider.id);
       if (!entries.length) return provider;
       const models = merge(provider.getModels(), entries);
@@ -118,7 +118,7 @@ export class ModelCatalog {
   }
   /** A built-in provider's price for one of its models, newer entries included. */
   private readonly listed = (providerId: string, modelId: string): Model<Api>["cost"] | undefined =>
-    (this.overlaid ?? builtinProviders()).find(provider => provider.id === providerId && !own.has(provider.id))?.getModels().find(model => model.id === modelId)?.cost;
+    (this.overlaid ?? piBuiltinProviders()).find(provider => provider.id === providerId && !own.has(provider.id))?.getModels().find(model => model.id === modelId)?.cost;
   private entries(providerId: string): Model<Api>[] {
     const kept = this.kept, generatedAt = getBuiltinModelDataGeneratedAt();
     if (!kept || own.has(providerId) || (generatedAt !== undefined && kept.lastModified <= generatedAt)) return [];

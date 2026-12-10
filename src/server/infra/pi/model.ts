@@ -1,6 +1,6 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Api, Model, OpenAICompletionsCompat, Provider } from "@earendil-works/pi-ai";
-import { createRuntime, ownProvider } from "./providers.js";
+import { createRuntime, ownProvider, runtimeProviderOverride } from "./providers.js";
 import type { ModelCatalog } from "./catalog.js";
 import type { ConfiguredModel, ModelConnection } from "../../../contract/models.js";
 import { RuntimeFault } from "../../shared/runtime.js";
@@ -28,10 +28,11 @@ export function installModel(runtime: ModelRuntime, connection: ModelConnection,
     reasoning: configured.reasoning, input: configured.input, contextWindow, maxTokens,
     cost: configured.cost ?? builtin?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     thinkingLevelMap: configured.thinkingLevelMap, compat };
-  // One of Jarvy's own providers (A91) is a Pi provider object, not configuration over a built-in one: registered
-  // again with this model as its list.
-  const own = ownProvider(connection.providerName, [{ ...entry, provider: connection.providerName }]);
-  if (own) runtime.registerNativeProvider(own);
+  // One of Jarvy's own providers (A91) or an env-overridden native provider is a Pi provider object, not configuration
+  // over a built-in one: registered again with this model as its list.
+  const native = ownProvider(connection.providerName, [{ ...entry, provider: connection.providerName }])
+    ?? runtimeProviderOverride(connection.providerName, [{ ...entry, provider: connection.providerName }]);
+  if (native) runtime.registerNativeProvider(native);
   // Secrets come from CredentialStore only; apiKey here would invoke Pi's
   // environment/command config resolver, not our literal-key contract.
   else runtime.registerProvider(connection.providerName, { baseUrl, api, models: [entry] });

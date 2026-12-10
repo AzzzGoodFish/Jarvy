@@ -56,27 +56,33 @@ export function CredentialLogin({ connection, providerName, authType, ensureConn
     });
   }
   const codex = providerName === "openai-codex" && authType === "oauth";
-  const directChatGpt = providerName === "openai" && authType === "oauth";
+  const fullRedirectUrl = (providerName === "openai" || providerName === "google-ai-ultra") && authType === "oauth";
   const running = state.phase === "running", prompt = state.prompt, event = state.event;
+  const notice = state.notice ?? (event?.type === "info" ? { message: event.message, links: event.links } : undefined);
   const link = event?.type === "auth_url" ? event.url : event?.type === "device_code" ? event.verificationUri : null;
   const submit = (input: string) => { if (prompt && connectionId) void act(() => api.authInput(connectionId, prompt.id, input)); };
   return <section className="jv-auth" aria-label={t("auth.title")}>
     <div className="jv-auth-header"><h3>{t("auth.title")}</h3><Badge variant="outline" data-state={running ? "running" : connection?.configured ? "connected" : "disconnected"}>{t(running ? "auth.running" : connection?.configured ? authType === "oauth" ? "status.signedIn" : "status.configured" : authType === "oauth" ? "status.signedOut" : "status.notConfigured")}</Badge></div>
     {running ? <div className="jv-auth-flow">
       {link && <Button asChild variant="outline"><a style={{ color: "inherit", textDecoration: "none" }} href={link} target="_blank" rel="noopener noreferrer">{t("auth.openPage")}</a></Button>}
+      {notice && <div className="jv-auth-info">
+        <p>{notice.message}</p>
+        {notice.links && notice.links.length > 0 && <div className="jv-auth-links">
+          {notice.links.map(item => <a key={item.url} href={item.url} target="_blank" rel="noopener noreferrer">{item.label || item.url}</a>)}
+        </div>}
+      </div>}
       {event?.type === "device_code" && <p>{t("auth.code", { code: event.userCode })}</p>}
       {prompt?.type === "select" && <div className="flex flex-wrap gap-2">{prompt.options?.map(option => <Button type="button" variant="outline" key={option.id} disabled={busy} onClick={() => submit(option.id)}>
         {codex && option.id === "browser" ? t("auth.browser") : codex && option.id === "device_code" ? t("auth.deviceCode") : option.label}
       </Button>)}</div>}
       {prompt && prompt.type !== "select" && <div className="jv-auth-input">
-        <Label htmlFor={`oauth-input-${connectionId ?? providerName}`}>{prompt.type === "manual_code" ? t(directChatGpt ? "auth.redirectFull" : "auth.redirectOrCode") : prompt.message}</Label>
+        <Label htmlFor={`oauth-input-${connectionId ?? providerName}`}>{prompt.type === "manual_code" ? t(fullRedirectUrl ? "auth.redirectFull" : "auth.redirectOrCode") : prompt.message}</Label>
         {prompt.type === "manual_code" && <p className="jv-auth-note">{t("auth.manualNote")}</p>}
         <Input id={`oauth-input-${connectionId ?? providerName}`} type={prompt.type === "text" ? "text" : "password"} autoComplete="off" value={value} disabled={busy}
           onChange={event => setValue(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); submit(value); } }}/>
         <Button type="button" variant="outline" disabled={busy || !value.trim()} onClick={() => submit(value)}>{t("common.continue")}</Button>
       </div>}
       {!prompt && <p role="status" className="text-sm text-muted-foreground">{t("auth.waiting")}</p>}
-      {event?.type === "info" && <p className="text-sm">{event.message}</p>}
       <Button type="button" variant="ghost" disabled={busy} onClick={() => void act(() => api.authCancel(connectionId!))}>{t("auth.cancel")}</Button>
     </div> : <>
     <div className="flex flex-wrap gap-2">
