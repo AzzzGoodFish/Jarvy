@@ -2,6 +2,25 @@
 
 All notable changes to Jarvy. Versions follow [semantic versioning](https://semver.org/) as used before 1.0: a patch release only fixes bugs; a minor release adds features or upgrades the database.
 
+## 0.26.0 — 2026-12-10
+
+The database stays at v39 when upgrading from 0.25.x. A server restart ends open terminal sessions.
+
+### Added
+
+- **Google AI Ultra plan (Gemini subscription) OAuth provider & Pi SDK 1.9.0.** Upgraded all `@earendil-works/*` packages (`chord`, `pi-ai`, `pi-coding-agent`, `pi-durable`, `pi-env`, `pi-mcp`) to `1.9.0` and exposed Pi's `google-ai-ultra` (`Google AI Ultra plan`, API `google-interactions`) in Jarvy's built-in subscription provider catalog with built-in Gemini models (`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-3.5-flash-lite`), Google icon mapping, and optional `JARVY_GOOGLE_AI_ULTRA_CLIENT_ID` / `JARVY_GOOGLE_AI_ULTRA_CLIENT_SECRET` OAuth client override.
+
+### Changed
+
+- **Refined Bot default communication style & CLI prompt sync across restarts and compaction.** Updated the shared Bot communication guidance (`Style & honesty` and `Responsiveness`) for clearer, more direct collaboration. `CliSession` now persists prompt snapshots and context token baselines in `session.json` so resumed Agent CLI sessions receive incremental `<instructions_changed>` updates across upgrades, persona edits, and native context compaction drops.
+
+### Fixed
+
+- **OAuth sign-in notices no longer hide the authorization button.** Provider `info` notifications (such as Google's Unpaid Services terms and external links) are now stored in a dedicated `LoginState.notice` field and displayed alongside the authorization link instead of overwriting `auth_url`, and `google-ai-ultra` aligns its remote manual-paste prompt to ask for the full redirect URL.
+- **Terminal bottom black strip across all themes.** Synced xterm.js 6's `.xterm-viewport` background color to the active terminal theme (`--jv-t-bg`), eliminating the pure-black strip exposed in the sub-row pixel remainder beneath the last character row.
+- **Terminal unresponsive delay after leaving the view.** Added 15 s TCP KeepAlive, 20 s server-side WebSocket `ping`/`pong` heartbeats, and lightweight `ping`/`pong` control frames on `/api/terminals/:id/ws`, paired with a client-side `terminal-socket` liveness watchdog (3 s on resume/probe) and immediate reconnect from backoff on view/visibility/online return so half-open idle connections recover in seconds instead of waiting for OS TCP timeouts.
+- **Node `DeviceConnector` silent-drop recovery.** Added 15 s TCP KeepAlive and a 25 s client WebSocket `ping`/`pong` watchdog to `DeviceConnector` (`jarvy-node` and desktop client) so half-open NAT/TUN connections automatically detect dead links and reconnect.
+
 ## 0.25.0 — 2026-12-04
 
 The database stays at v39 when upgrading from 0.24.x. A server restart ends open terminal sessions.
