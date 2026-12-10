@@ -4,12 +4,13 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
-import { TERMINAL_WS_PREFIX, TERMINAL_WS_SUFFIX, type TerminalServerMessage, type TerminalState } from "../../contract/terminal";
+import { type TerminalState } from "../../contract/terminal";
 import { mobile } from "../desktop";
 import { t } from "../i18n";
 import { Button } from "../components/ui/button";
 import { TERMINAL_THEMES, type ResolvedTerminalTheme } from "./terminal-themes";
 import { acquireTerminalWebgl, forgetTerminalWebgl, markTerminalHidden } from "./terminal-webgl";
+import { createTerminalSocket, type TerminalLinkState, type TerminalSocketHandle } from "./terminal-socket";
 
 export interface TerminalCanvasHandle {
   focus(): void;
@@ -19,13 +20,6 @@ export interface TerminalCanvasHandle {
   reconnect(): void;
   size(): { cols: number; rows: number };
 }
-
-const PAUSE_DELAY_MS = 5_000;
-
-const wsUrl = (id: string) => {
-  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${protocol}//${window.location.host}${TERMINAL_WS_PREFIX}${encodeURIComponent(id)}${TERMINAL_WS_SUFFIX}`;
-};
 
 /** Opens an HTTP(S) URL directly via `window.open(uri, "_blank", "noopener,noreferrer")` so both browsers
  * and the Electron desktop client (`setWindowOpenHandler` → `shell.openExternal`) receive the real URL
@@ -75,18 +69,15 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
+  const socketRef = useRef<TerminalSocketHandle | null>(null);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
-  const pausedRef = useRef(false);
   const themeRef = useRef(theme);
   themeRef.current = theme;
   const fitSyncRef = useRef<() => void>(() => {});
-  const syncStreamRef = useRef<(immediate?: boolean) => void>(() => {});
-  const reconnectRef = useRef<() => void>(() => {});
   const callbacksRef = useRef({ onExit, onForeground, onStateSync, onNotice });
   callbacksRef.current = { onExit, onForeground, onStateSync, onNotice };
-  const [link, setLink] = useState<"connecting" | "open" | "reconnecting" | "closed">("connecting");
+  const [link, setLink] = useState<TerminalLinkState>("connecting");
 
   const copySelected = async (): Promise<boolean> => {
     const term = termRef.current;
@@ -120,17 +111,10 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
     copy: copySelected,
     paste: pasteFromClipboard,
     sendInput: (data: string) => {
-      const ws = wsRef.current;
-      if (ws?.readyState === WebSocket.OPEN && data) {
-        if (pausedRef.current) {
-          pausedRef.current = false;
-          ws.send(JSON.stringify({ t: "resume" }));
-        }
-        ws.send(new TextEncoder().encode(data));
-      }
+      if (data) socketRef.current?.sendBinary(new TextEncoder().encode(data));
       termRef.current?.focus();
     },
-    reconnect: () => reconnectRef.current(),
+    reconnect: () => socketRef.current?.reconnect(),
     size: () => ({ cols: termRef.current?.cols ?? 100, rows: termRef.current?.rows ?? 30 }),
   }), []);
 
@@ -175,24 +159,9 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
     termRef.current = term;
     fitRef.current = fit;
 
-    let lastSent = { cols: 0, rows: 0 };
     const encoder = new TextEncoder();
     const sendInput = (text: string) => {
-      const ws = wsRef.current;
-      if (ws?.readyState === WebSocket.OPEN) {
-        if (pausedRef.current) {
-          pausedRef.current = false;
-          ws.send(JSON.stringify({ t: "resume" }));
-        }
-        ws.send(encoder.encode(text));
-      }
-    };
-    const sendResize = () => {
-      const ws = wsRef.current;
-      if (ws?.readyState !== WebSocket.OPEN || term.cols < 20 || term.rows < 5) return;
-      if (term.cols === lastSent.cols && term.rows === lastSent.rows) return;
-      lastSent = { cols: term.cols, rows: term.rows };
-      ws.send(JSON.stringify({ t: "resize", cols: term.cols, rows: term.rows }));
+      socketRef.current?.sendBinary(encoder.encode(text));
     };
     const fitAndSync = () => {
       if (!visibleRef.current || !container.clientWidth || !container.clientHeight) return;
@@ -200,7 +169,7 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
       if (dims && dims.cols >= 20 && dims.rows >= 5 && (dims.cols !== term.cols || dims.rows !== term.rows)) {
         try { fit.fit(); } catch { return; }
       }
-      sendResize();
+      socketRef.current?.sendResize(term.cols, term.rows);
     };
     fitSyncRef.current = fitAndSync;
 
@@ -269,10 +238,7 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
 
     const dataDispose = term.onData(sendInput);
     const binDispose = term.onBinary(raw => {
-      const ws = wsRef.current;
-      if (ws?.readyState !== WebSocket.OPEN) return;
-      const bytes = Uint8Array.from(raw, ch => ch.charCodeAt(0) & 0xff);
-      ws.send(bytes);
+      socketRef.current?.sendBinary(Uint8Array.from(raw, ch => ch.charCodeAt(0) & 0xff));
     });
 
     let resizeTimer: number | null = null;
@@ -283,85 +249,14 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
     resizeObserver.observe(container);
 
     let disposed = false;
-    let retryTimer: number | null = null;
-    let pauseTimer: number | null = null;
-    let backoff = 1000;
-
-    const isActiveView = () => visibleRef.current && document.visibilityState === "visible";
-    const clearPauseTimer = () => {
-      if (pauseTimer !== null) {
-        window.clearTimeout(pauseTimer);
-        pauseTimer = null;
-      }
-    };
-    const sendPause = () => {
-      clearPauseTimer();
-      const ws = wsRef.current;
-      if (pausedRef.current || ws?.readyState !== WebSocket.OPEN) return;
-      pausedRef.current = true;
-      ws.send(JSON.stringify({ t: "pause" }));
-    };
-    const sendResume = () => {
-      clearPauseTimer();
-      const ws = wsRef.current;
-      if (!pausedRef.current || ws?.readyState !== WebSocket.OPEN) return;
-      pausedRef.current = false;
-      ws.send(JSON.stringify({ t: "resume" }));
-    };
-    const syncStream = (immediate = false) => {
-      if (disposed) return;
-      if (isActiveView()) {
-        sendResume();
-        return;
-      }
-      if (pausedRef.current || wsRef.current?.readyState !== WebSocket.OPEN) return;
-      if (immediate) {
-        sendPause();
-        return;
-      }
-      if (pauseTimer === null) {
-        pauseTimer = window.setTimeout(() => {
-          pauseTimer = null;
-          if (!disposed && !isActiveView()) sendPause();
-        }, PAUSE_DELAY_MS);
-      }
-    };
-    syncStreamRef.current = syncStream;
-    const onVisibilityChange = () => syncStream(false);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-
-    const connect = () => {
-      if (disposed) return;
-      if (retryTimer) { window.clearTimeout(retryTimer); retryTimer = null; }
-      clearPauseTimer();
-      pausedRef.current = false;
-      const existing = wsRef.current;
-      if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
-        existing.close(1000);
-      }
-      setLink(prev => prev === "reconnecting" ? "reconnecting" : "connecting");
-      const ws = new WebSocket(wsUrl(sessionId));
-      ws.binaryType = "arraybuffer";
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (disposed || wsRef.current !== ws) { ws.close(1000); return; }
-        backoff = 1000;
-        pausedRef.current = false;
-        setLink("open");
-        if (!isActiveView()) sendPause();
-      };
-
-      ws.onmessage = event => {
-        if (disposed || wsRef.current !== ws) return;
-        if (event.data instanceof ArrayBuffer) {
-          term.write(new Uint8Array(event.data));
-          return;
-        }
-        let msg: TerminalServerMessage;
-        try { msg = JSON.parse(String(event.data)) as TerminalServerMessage; } catch { return; }
+    const socket = createTerminalSocket({
+      sessionId,
+      isVisible: () => visibleRef.current,
+      onLink: setLink,
+      onBinary: data => term.write(data),
+      onMessage: msg => {
         if (msg.t === "snapshot") {
-          lastSent = { cols: msg.cols, rows: msg.rows };
+          socket.markServerSize(msg.cols, msg.rows);
           term.reset();
           if (msg.cols >= 20 && msg.rows >= 5) term.resize(msg.cols, msg.rows);
           term.write(msg.data, () => {
@@ -374,32 +269,10 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
         } else if (msg.t === "title") {
           callbacksRef.current.onForeground?.(msg.foreground);
         }
-      };
+      },
+    });
+    socketRef.current = socket;
 
-      ws.onclose = event => {
-        if (disposed || wsRef.current !== ws) return;
-        wsRef.current = null;
-        clearPauseTimer();
-        pausedRef.current = false;
-        if (event.code === 1000 || event.code === 4404 || event.code === 1001) {
-          setLink("closed");
-          return;
-        }
-        setLink("reconnecting");
-        retryTimer = window.setTimeout(() => {
-          backoff = Math.min(backoff * 2, 15_000);
-          connect();
-        }, backoff);
-      };
-
-      ws.onerror = () => { /* onclose handles reconnect */ };
-    };
-
-    reconnectRef.current = () => {
-      backoff = 1000;
-      connect();
-    };
-    connect();
     requestAnimationFrame(() => {
       if (!disposed && visibleRef.current) {
         fitAndSync();
@@ -410,20 +283,14 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
     return () => {
       disposed = true;
       fitSyncRef.current = () => {};
-      syncStreamRef.current = () => {};
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      clearPauseTimer();
-      pausedRef.current = false;
-      if (retryTimer) window.clearTimeout(retryTimer);
       if (resizeTimer) window.clearTimeout(resizeTimer);
       container.removeEventListener("mouseup", onMouseUp);
       resizeObserver.disconnect();
       dataDispose.dispose();
       binDispose.dispose();
       oscDispose.dispose();
-      const ws = wsRef.current;
-      wsRef.current = null;
-      if (ws) ws.close(1000, "detached");
+      socket.dispose();
+      socketRef.current = null;
       forgetTerminalWebgl(term);
       term.dispose();
       termRef.current = null;
@@ -445,7 +312,7 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
   }, [visible, sessionId]);
 
   useEffect(() => {
-    syncStreamRef.current(false);
+    socketRef.current?.syncStream(false);
     if (!visible) {
       const host = hostRef.current;
       if (host && document.activeElement instanceof HTMLElement && host.contains(document.activeElement)) {
@@ -473,7 +340,7 @@ export const TerminalCanvas = forwardRef<TerminalCanvasHandle, {
     </div>
     {(link === "connecting" || link === "reconnecting") && <div className="jv-term-overlay" role="status">
       <span>{t(link === "connecting" ? "terminal.connecting" : "terminal.reconnecting")}</span>
-      {link === "reconnecting" && <Button type="button" variant="outline" size="sm" onClick={() => reconnectRef.current()}>{t("terminal.reconnect")}</Button>}
+      {link === "reconnecting" && <Button type="button" variant="outline" size="sm" onClick={() => socketRef.current?.reconnect()}>{t("terminal.reconnect")}</Button>}
     </div>}
   </div>;
 });
