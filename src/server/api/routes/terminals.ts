@@ -121,6 +121,9 @@ export function upgradeTerminal(
     return true;
   }
   const sessionHash = services.account.sessionTokenHash(token);
+  if ("setKeepAlive" in socket && typeof socket.setKeepAlive === "function") {
+    socket.setKeepAlive(true, 15_000);
+  }
   wsServer.handleUpgrade(request, socket, head, ws => services.terminals.attach(id, ws, sessionHash));
   return true;
 }

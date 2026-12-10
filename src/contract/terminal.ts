@@ -36,7 +36,8 @@ export interface TerminalSession {
 export type TerminalClientMessage =
   | { t: "resize"; cols: number; rows: number }
   | { t: "pause" }
-  | { t: "resume" };
+  | { t: "resume" }
+  | { t: "ping" };
 
 /** Server → Browser JSON control messages. */
 export type TerminalServerMessage =
@@ -53,4 +54,5 @@ export type TerminalServerMessage =
     }
   | { t: "exit"; exitCode: number | null; reason?: string }
   | { t: "title"; foreground?: string }
+  | { t: "pong" }
   | { t: "error"; message: string };

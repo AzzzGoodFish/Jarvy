@@ -15,6 +15,8 @@ type HeadlessSerialize = InstanceType<typeof SerializeAddon>;
 
 const SCROLLBACK = 5000;
 const FOREGROUND_POLL_MS = 4000;
+/** Server-side WebSocket heartbeat: keeps NAT/proxy sessions alive while paused and reaps dead half-open viewers. */
+const WS_HEARTBEAT_INTERVAL_MS = 20_000;
 /** Coalescing window for live PTY stdout frames (~60 fps): reduces WS/TLS overhead and boosts permessage-deflate ratio. */
 const FLUSH_INTERVAL_MS = 16;
 /** Immediate flush threshold so large stdout bursts stay responsive without waiting for the 16 ms timer. */
@@ -55,10 +57,11 @@ const DEFAULT_ENV: Record<string, string> = {
   COLORTERM: "truecolor",
 };
 
-/** Per-viewer snapshot/live ordering, pause state, and 16 ms output coalescing buffer. */
+/** Per-viewer snapshot/live ordering, pause state, liveness flag, and 16 ms output coalescing buffer. */
 interface ClientState {
   ready: boolean;
   paused: boolean;
+  alive: boolean;
   pending: Buffer[];
   batch: Buffer[];
   batchBytes: number;
@@ -90,6 +93,7 @@ export class ManagedTerminal {
   private restarting = false;
   private pollTimer: NodeJS.Timeout | null = null;
   private flushTimer: NodeJS.Timeout | null = null;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
   private generation = 0;
   private nextGen = 0;
 
@@ -240,6 +244,7 @@ export class ManagedTerminal {
     const client: ClientState = {
       ready: false,
       paused: false,
+      alive: true,
       pending: [],
       batch: [],
       batchBytes: 0,
@@ -247,11 +252,14 @@ export class ManagedTerminal {
       ...(sessionHash ? { sessionHash } : {}),
     };
     this.clients.set(ws, client);
+    this.startHeartbeat();
     this.queueSnapshot(ws, client);
     this.onChanged();
 
+    ws.on("pong", () => { client.alive = true; });
     ws.on("message", (raw: RawData, binary: boolean) => {
       if (this.disposed) return;
+      client.alive = true;
       const bytes = Buffer.isBuffer(raw) ? raw : Buffer.concat(Array.isArray(raw) ? raw : [Buffer.from(raw)]);
       if (binary) {
         if (this.state === "running") this.pty?.write(bytes);
@@ -261,6 +269,8 @@ export class ManagedTerminal {
       try { message = JSON.parse(bytes.toString("utf8")) as TerminalClientMessage; } catch { return; }
       if (message.t === "resize") {
         this.resize(clampCols(message.cols), clampRows(message.rows));
+      } else if (message.t === "ping") {
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: "pong" } satisfies TerminalServerMessage));
       } else if (message.t === "pause") {
         client.paused = true;
         client.ready = false;
@@ -269,6 +279,7 @@ export class ManagedTerminal {
         client.batchBytes = 0;
         client.barrier++;
       } else if (message.t === "resume") {
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: "pong" } satisfies TerminalServerMessage));
         if (!client.paused) return;
         client.paused = false;
         this.queueSnapshot(ws, client);
@@ -277,6 +288,7 @@ export class ManagedTerminal {
 
     const detach = () => {
       if (!this.clients.delete(ws)) return;
+      if (!this.clients.size) this.stopHeartbeat();
       this.onChanged();
     };
     ws.on("close", detach);
@@ -304,6 +316,7 @@ export class ManagedTerminal {
     this.disposed = true;
     this.stopPolling();
     this.stopFlushTimer();
+    this.stopHeartbeat();
     const pty = this.pty;
     this.pty = null;
     pty?.close();
@@ -421,5 +434,40 @@ export class ManagedTerminal {
 
   private stopPolling(): void {
     if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
+  }
+
+  private startHeartbeat(): void {
+    if (this.heartbeatTimer) return;
+    this.heartbeatTimer = setInterval(() => {
+      if (this.disposed || !this.clients.size) {
+        this.stopHeartbeat();
+        return;
+      }
+      let removed = false;
+      for (const [ws, client] of [...this.clients.entries()]) {
+        if (ws.readyState !== ws.OPEN) continue;
+        if (!client.alive) {
+          this.clients.delete(ws);
+          removed = true;
+          try { ws.terminate(); } catch {}
+          continue;
+        }
+        client.alive = false;
+        try {
+          ws.ping();
+        } catch {
+          this.clients.delete(ws);
+          removed = true;
+          try { ws.terminate(); } catch {}
+        }
+      }
+      if (!this.clients.size) this.stopHeartbeat();
+      if (removed) this.onChanged();
+    }, WS_HEARTBEAT_INTERVAL_MS);
+    this.heartbeatTimer.unref();
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) { clearInterval(this.heartbeatTimer); this.heartbeatTimer = null; }
   }
 }
