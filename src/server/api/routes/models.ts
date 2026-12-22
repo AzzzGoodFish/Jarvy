@@ -34,7 +34,7 @@ export function modelRoutes(models: ApiServices["models"]) {
   });
   connections.delete("/:id/models", jsonBody, async c => {
     const input = await readJson(c);
-    return c.json(models.deleteModel(c.req.param("id"), String(input.modelId ?? "")));
+    return c.json(await models.deleteModel(c.req.param("id"), String(input.modelId ?? "")));
   });
   connections.get("/:id/quota", async c => c.json(await models.quota(c.req.param("id"), c.req.query("refresh") === "1")));
   connections.get("/:id/auth", c => c.json(models.loginStatus(c.req.param("id"))));

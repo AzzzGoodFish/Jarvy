@@ -235,9 +235,7 @@ export class BotService {
     this.computers.create(record.id);
     return this.details(record);
   }
-  /** The owner lets a Bot use an SSH machine (A57), or takes it back; taking it back while the Bot is there sends it
-   * home. */
-  /** A machine over SSH, or a computer (A96): Bot info's 授权 tab lists both as external environments. */
+  /** Grants or revokes an SSH machine or connected computer (A57, A96); revoking while the Bot is there sends it home. */
   grantMachine(id: string, machineId: string, granted: boolean) {
     if (this.deps.store.environments.get(machineId)?.kind === "device") return this.grantDevice(id, machineId, granted);
     this.machines.get(machineId); return this.grant(id, machineId, granted);
@@ -272,13 +270,8 @@ export class BotService {
     const record = this.deps.store.environments.get(environmentId);
     if (!record) throw new ChatError(404, "No work environment with this id");
     if (record.kind === "computer") return `computer:${this.computers.verifyRunning(record)}`;
-    if (record.kind === "device") {
-      this.devices.verifyOnline(record.id);
-      return `device:${record.directory ?? ""}:${record.spec.home ?? ""}:${record.spec.platform ?? ""}`;
-    }
-    if (record.kind === "ssh") {
-      return `ssh:${record.directory ?? ""}:${record.spec.home ?? ""}:${record.spec.host ?? ""}:${record.spec.port ?? ""}:${record.spec.user ?? ""}`;
-    }
+    if (record.kind === "device") { this.devices.verifyOnline(record.id); return `device:${record.directory ?? ""}:${record.spec.home ?? ""}:${record.spec.platform ?? ""}`; }
+    if (record.kind === "ssh") return `ssh:${record.directory ?? ""}:${record.spec.home ?? ""}:${record.spec.host ?? ""}:${record.spec.port ?? ""}:${record.spec.user ?? ""}`;
     throw new ChatError(400, "File browsing is not supported for this environment kind");
   }
   /** Opens a dedicated file-browser `EnvironmentFs` for any registered environment (A104). */
@@ -446,6 +439,12 @@ export class BotService {
   }
   connectionChanged(connectionId: string) {
     for (const bot of this.deps.store.bots.list()) if (bot.connectionId === connectionId) this.resume(bot.id);
+  }
+  /** Stops loaded Bots whose model or connection was removed and refreshes the Bot list (A119). */
+  async modelsCleared(botIds: readonly string[]): Promise<void> {
+    if (!botIds.length) return;
+    await Promise.all(botIds.flatMap(id => { const bot = this.bots.get(id); return bot ? [bot.stop()] : []; }));
+    this.listChanged();
   }
   /** A deleted chat ends the turns handling it; `except` is the agent Bot that deleted it from inside its turn. */
   async chatDeleted(chatId: string, except?: string): Promise<void> {

@@ -119,15 +119,15 @@ export class ModelConnectionRepository {
       .run(name, baseUrl, api, Date.now(), providerName, id);
     return this.get(id);
   }
-  /** Deleted Bots keep their row (deleteBot) but use nothing: their link to the connection is cleared with it. */
-  delete(id: string): boolean {
-    if (!this.get(id)) return false;
-    const users = (this.db.prepare("SELECT name FROM bots WHERE connection_id=? AND deleted_at IS NULL ORDER BY name").all(id) as { name: string }[]).map(row => row.name);
-    if (users.length) throw new ConflictError(`In use by ${users.join(", ")}`, "connection_in_use", { bots: users.join(", "), count: users.length });
+  /** Deletes a connection in one transaction, clearing any Bots (active or soft-deleted) using it (A119).
+   * Returns IDs of active Bots whose model was cleared, or null if the connection doesn't exist. */
+  delete(id: string): string[] | null {
+    if (!this.get(id)) return null;
     return transaction(this.db, () => {
-      this.db.prepare("UPDATE bots SET connection_id=NULL WHERE connection_id=? AND deleted_at IS NOT NULL").run(id);
+      const affected = (this.db.prepare("SELECT id FROM bots WHERE connection_id=? AND deleted_at IS NULL").all(id) as { id: string }[]).map(row => row.id);
+      this.db.prepare("UPDATE bots SET connection_id=NULL,model_id='' WHERE connection_id=?").run(id);
       const deleted = Number(this.db.prepare("DELETE FROM provider_connections WHERE id=?").run(id).changes) > 0;
-      return deleted;
+      return deleted ? affected : null;
     });
   }
   saveCredential(id: string, input: Record<string, unknown>): ModelConnection | null {
@@ -178,11 +178,17 @@ export class ModelConnectionRepository {
     });
     return this.get(id);
   }
-  deleteModel(id: string, modelId: string): ModelConnection | null {
+  /** Deletes a model from a connection in one transaction, clearing any Bots using it (A119). */
+  deleteModel(id: string, modelId: string): { connection: ModelConnection; clearedBotIds: string[] } | null {
     if (!this.get(id)) return null;
-    if (this.db.prepare("SELECT 1 FROM bots WHERE connection_id=? AND model_id=? LIMIT 1").get(id, modelId)) throw new ConflictError("A Bot is using this model");
-    this.db.prepare("DELETE FROM connection_models WHERE connection_id=? AND model_id=?").run(id, modelId);
-    return this.get(id);
+    const clearedBotIds = transaction(this.db, () => {
+      const affected = (this.db.prepare("SELECT id FROM bots WHERE connection_id=? AND model_id=? AND deleted_at IS NULL").all(id, modelId) as { id: string }[]).map(row => row.id);
+      this.db.prepare("UPDATE bots SET connection_id=NULL,model_id='' WHERE connection_id=? AND model_id=?").run(id, modelId);
+      this.db.prepare("DELETE FROM connection_models WHERE connection_id=? AND model_id=?").run(id, modelId);
+      return affected;
+    });
+    const connection = this.get(id);
+    return connection ? { connection, clearedBotIds } : null;
   }
   /** Names of the Bots (not deleted) whose model this is. */
   botsUsing(id: string, modelId: string): string[] {
@@ -191,18 +197,22 @@ export class ModelConnectionRepository {
   /** A built-in connection back to its catalog (A62), in one transaction: its address cleared and its protocol set; each of
    * `models` saved as given, keeping the request headers added to it; `removed` deleted, and the Bots using them left
    * without a model. The credential and the name stay. */
-  reset(id: string, api: string, models: readonly ConfiguredModel[], removed: readonly string[]): ModelConnection | null {
+  reset(id: string, api: string, models: readonly ConfiguredModel[], removed: readonly string[]): { connection: ModelConnection; clearedBotIds: string[] } | null {
     if (!this.get(id)) return null;
     if (!MODEL_APIS.has(api)) throw new ValidationError("Unsupported API protocol");
     const now = Date.now(), rows = models.map(model => ({ id: model.id, stored: JSON.stringify({ ...normalizeModel(model), headers: this.headers(id, model.id) }) }));
-    transaction(this.db, () => {
+    const clearedBotIds = transaction(this.db, () => {
       this.db.prepare("UPDATE provider_connections SET base_url='',api=?,updated_at=? WHERE id=?").run(api, now, id);
       for (const row of rows) this.db.prepare("UPDATE connection_models SET config_json=?,updated_at=? WHERE connection_id=? AND model_id=?").run(row.stored, now, id, row.id);
+      const cleared = new Set<string>();
       for (const modelId of removed) {
+        for (const row of this.db.prepare("SELECT id FROM bots WHERE connection_id=? AND model_id=? AND deleted_at IS NULL").all(id, modelId) as { id: string }[]) cleared.add(row.id);
         this.db.prepare("UPDATE bots SET connection_id=NULL,model_id='' WHERE connection_id=? AND model_id=?").run(id, modelId);
         this.db.prepare("DELETE FROM connection_models WHERE connection_id=? AND model_id=?").run(id, modelId);
       }
+      return [...cleared];
     });
-    return this.get(id);
+    const connection = this.get(id);
+    return connection ? { connection, clearedBotIds } : null;
   }
 }

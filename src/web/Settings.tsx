@@ -39,6 +39,6 @@ export function SettingsDialog({ connections, bots, onChanged, onClose, initialT
       <div className="jv-settings-tabs">{TABS.map(item => <ListRow line key={item.id} ref={tab === item.id ? current : undefined} active={tab === item.id}
         onClick={() => setTab(item.id)} leading={<item.icon/>} title={t(item.label)}/>)}</div>
     </nav>
-    <main className="jv-settings-content">{tab === "general" ? <General/> : tab === "models" ? <ModelSettings connections={connections} onChanged={onChanged}/> : tab === "usage" ? <AllUsage bots={bots}/> : tab === "secrets" ? <SecretSettings/> : tab === "connectors" ? <ConnectorSettings/> : tab === "network" ? <NetworkSettings/> : tab === "security" ? <SecuritySettings/> : tab === "storage" ? <StorageSettings/> : tab === "health" ? <HealthSettings/> : <About/>}</main>
+    <main className="jv-settings-content">{tab === "general" ? <General/> : tab === "models" ? <ModelSettings connections={connections} bots={bots} onChanged={onChanged}/> : tab === "usage" ? <AllUsage bots={bots}/> : tab === "secrets" ? <SecretSettings/> : tab === "connectors" ? <ConnectorSettings/> : tab === "network" ? <NetworkSettings/> : tab === "security" ? <SecuritySettings/> : tab === "storage" ? <StorageSettings/> : tab === "health" ? <HealthSettings/> : <About/>}</main>
   </DialogContent></Dialog>;
 }

@@ -111,7 +111,7 @@ export class Application {
     this.connection = new ConnectionService(store, dataDir);
     this.account = new AccountService(store, createHash("sha256").update(dataDir).digest("hex").slice(0, 10));
     this.account.onSessionsRevoked(hashes => this.terminals.disconnectSessions(hashes));
-    this.models = new ModelService(store, this.credentials, this.auth, id => this.bots.connectionChanged(id), catalog);
+    this.models = new ModelService(store, this.credentials, this.auth, id => this.bots.connectionChanged(id), botIds => this.bots.modelsCleared(botIds), catalog);
     this.health = new HealthService({
       dataDir,
       version: currentJarvyVersion(),
