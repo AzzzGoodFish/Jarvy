@@ -12,7 +12,7 @@ const ERROR_KEYS: Record<ErrorCode, Key> = {
   file_already_exists: "error.fileAlreadyExists", file_invalid_path: "error.fileInvalidPath", file_is_directory: "error.fileIsDirectory",
   file_not_directory: "error.fileNotDirectory", file_not_found: "error.fileNotFound", file_permission_denied: "error.filePermissionDenied",
   file_too_large: "error.fileTooLarge", sandbox_stopped: "error.sandboxStopped",
-  connection_in_use: "error.connectionInUse", connection_missing: "error.connectionMissing",
+  connection_missing: "error.connectionMissing",
   connector_auth_required: "error.connectorAuthRequired", connector_client_missing: "error.connectorClientMissing",
   connector_headers_invalid: "error.connectorHeadersInvalid", connector_missing: "error.connectorMissing",
   connector_oauth_failed: "error.connectorOAuthFailed", connector_slug_invalid: "error.connectorSlugInvalid",

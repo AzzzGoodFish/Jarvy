@@ -29,7 +29,8 @@ export class ModelService {
   private readonly cliStatusInflight = new Map<string, Promise<CliBackendStatus>>();
   private readonly cliModelsInflight = new Map<string, Promise<ConfiguredModel[]>>();
   constructor(private readonly store: Store, private readonly credentials: CredentialCoordinator,
-    private readonly logins: CredentialLogins, private readonly changed: (connectionId: string) => void, private readonly models: ModelCatalog) {
+    private readonly logins: CredentialLogins, private readonly changed: (connectionId: string) => void,
+    private readonly cleared: (botIds: readonly string[]) => Promise<void>, private readonly models: ModelCatalog) {
     this.quotas = new ConnectionQuotas(store, credentials);
   }
   private required(value: ModelConnection | null): ModelConnection {
@@ -44,8 +45,10 @@ export class ModelService {
   }
   async delete(id: string) {
     await this.logins.cancel(id);
-    if (!this.store.connections.delete(id)) throw new RuntimeFault("connection_missing", "Connection not found", 404);
+    const clearedBotIds = this.store.connections.delete(id);
+    if (!clearedBotIds) throw new RuntimeFault("connection_missing", "Connection not found", 404);
     this.quotas.forget(id);
+    await this.cleared(clearedBotIds);
   }
   saveCredential(id: string, input: Record<string, unknown>) {
     const saved = this.required(this.store.connections.saveCredential(id, input));
@@ -55,7 +58,12 @@ export class ModelService {
     const saved = this.required(this.store.connections.saveModel(id, model, originalId));
     this.changed(id); return saved;
   }
-  deleteModel(id: string, modelId: string) { return this.required(this.store.connections.deleteModel(id, modelId)); }
+  async deleteModel(id: string, modelId: string) {
+    const result = this.store.connections.deleteModel(id, modelId);
+    if (!result) throw new RuntimeFault("connection_missing", "Connection not found", 404);
+    await this.cleared(result.clearedBotIds);
+    return result.connection;
+  }
   providers() {
     return [...providerCatalog(this.models.providers()), ...cliProviderOptions()].sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -81,11 +89,13 @@ export class ModelService {
   }
   async builtinModels(provider: string, signal?: AbortSignal, refresh = false) {
     if (cliDriverById(provider)) return this.cachedCliModels(provider, signal, refresh);
+    if (refresh) await this.models.check();
     return providerModels(this.models.providers(), provider);
   }
   async catalog(id: string, signal?: AbortSignal, refresh = false) {
     const connection = this.required(this.store.connections.get(id));
     if (connection.authType === "cli") return this.cachedCliModels(connection.providerName, signal, refresh);
+    if (refresh) await this.models.check();
     const credentials = new ConnectionCredentials(this.store.credentials, this.credentials, this.store.account.userMemberId(), id, connection.providerName);
     return modelCatalog(credentials, connection.providerName, this.models);
   }
@@ -122,9 +132,11 @@ export class ModelService {
    * and the connection's name stay. */
   async reset(id: string): Promise<ModelConnection> {
     const { connection, plan, api, defaults } = await this.resetting(id);
-    const saved = this.required(this.store.connections.reset(id, api, plan.reset.map(modelId => defaults.get(modelId)!), plan.removed.map(model => model.id)));
+    const result = this.store.connections.reset(id, api, plan.reset.map(modelId => defaults.get(modelId)!), plan.removed.map(model => model.id));
+    if (!result) throw new RuntimeFault("connection_missing", "Connection not found", 404);
+    await this.cleared(result.clearedBotIds);
     this.changed(connection.id);
-    return saved;
+    return result.connection;
   }
   private async resetting(id: string) {
     const connection = this.required(this.store.connections.get(id));

@@ -1126,3 +1126,16 @@ Why: keeping health telemetry in local rolling JSONL files avoids SQLite write c
 
 Consequences: no database schema change and no new dependencies; health data is host-local by design and does not transfer across stateless server replacements.
 
+## A119 Direct deletion of in-use model connections/models and on-demand catalog refresh
+
+Blocking deletion of a provider connection or individual model with `409 Conflict` (`connection_in_use`) whenever any Bot referenced it forced owners to visit every Bot one by one to switch models before removing an obsolete or rotated provider. Separately, built-in non-CLI connections only refreshed `pi.dev`'s model catalog on a 4-hour background interval (or full reset), ignoring `?refresh=1` on `/catalog` and offering no manual refresh button when a provider released new models.
+
+- **Direct deletion with atomic unbind & runtime stop (`infra/storage/model-connection-repository.ts`, `service/models/service.ts`, `service/bot/service.ts`)**: removes the `in use` conflict checks from `DELETE /api/model-connections/:id` and `DELETE /api/model-connections/:id/models` (and deletes the dead `connection_in_use` error code). In a single SQLite transaction, affected Bots are reset to `connection_id=NULL, model_id=''` (matching A62 `reset()` semantics) before the connection or model row is deleted; `BotService.modelsCleared()` then stops every loaded affected Bot (`bot.stop()`, aborting any active turn and disposing its session) and publishes a `bots` refresh event. `reset()` uses the same `modelsCleared()` path when removed models were in use.
+- **Inline affected-Bot confirmation (`web/ProviderEditor.tsx`, `web/ModelSettings.tsx`)**: replaces the browser-native `confirm()` with inline confirmation bars matching the existing reset confirmation styling — naming affected Bots both when deleting a provider and when saving after unchecking/removing saved models currently assigned to Bots.
+- **Lightweight manual catalog refresh (`service/models/service.ts`, `web/ProviderEditor.tsx`)**: honors `refresh=1` in `ModelService.catalog()` and `ModelService.builtinModels()` by invoking `await this.models.check()` before reading the overlaid catalog, and adds a **Refresh catalog** button to built-in non-CLI provider editors that merges newly available models as unselected drafts without altering already selected models or Bot dropdowns.
+
+Why: owners can tear down or prune providers in one step without leaving running sessions pinned to deleted credentials, while newly published models on signed-in built-in providers can be fetched on demand without noise or automatic model-list churn.
+
+Consequences: no database schema change and no new dependencies; `connection_in_use` is removed from `contract/errors.ts` and i18n dictionaries.
+
+

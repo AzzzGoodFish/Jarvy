@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
+import type { Bot } from "../contract/bots";
 import type { ModelConnection } from "../contract/models";
 import { ProviderPicker, GROUPS, groupOf, type ProviderPreset } from "./ProviderPicker";
 import { ProviderEditor } from "./ProviderEditor";
@@ -8,7 +9,7 @@ import { ProviderMark, connectionStatus } from "./ProviderMark";
 import { t } from "./i18n";
 import { QuotaSummary, useQuotas } from "./ConnectionQuota";
 
-export function ModelSettings({ connections, onChanged }: { connections: ModelConnection[]; onChanged: () => Promise<void> }) {
+export function ModelSettings({ connections, bots, onChanged }: { connections: ModelConnection[]; bots: Bot[]; onChanged: () => Promise<void> }) {
   const [page, setPage] = useState<"list" | "choose" | "editor">("list");
   const [preset, setPreset] = useState<ProviderPreset>();
   const [id, setId] = useState<string>();
@@ -18,7 +19,7 @@ export function ModelSettings({ connections, onChanged }: { connections: ModelCo
   let defaultName = preset?.name ?? "";
   if (preset) { let suffix = 2; while (connections.some(item => item.displayName === defaultName)) defaultName = `${preset.name} ${suffix++}`; }
   if (page === "choose") return <ProviderPicker onBack={back} onSelect={selected => { setPreset(selected); setId(undefined); setPage("editor"); }}/>;
-  if (page === "editor") return <ProviderEditor key={id ?? preset?.id ?? "new"} connection={connections.find(item => item.id === id)} preset={preset} defaultName={defaultName}
+  if (page === "editor") return <ProviderEditor key={id ?? preset?.id ?? "new"} connection={connections.find(item => item.id === id)} bots={bots} preset={preset} defaultName={defaultName}
     onBack={back} onChanged={onChanged} onConnected={async connectedId => { await onChanged(); setId(connectedId); setPreset(undefined); }} onSaved={async savedId => { await onChanged(); setId(savedId); setPreset(undefined); }}/>;
   return <div className="jv-page">
     <header className="jv-page-header"><h2>{t("settings.models")}</h2>
