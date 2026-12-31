@@ -1,3 +1,4 @@
+import { isBlockedBaseUrl, isBlockedModel } from "../../shared/model-policy.js";
 import { RuntimeFault } from "../../shared/runtime.js";
 import type { ConfiguredModel } from "../../../contract/models.js";
 
@@ -8,6 +9,7 @@ export async function discoverModels(input: { api: string; baseUrl: string; key:
   if (typeof input.baseUrl !== "string") throw new RuntimeFault("discovery_url_missing", "Enter the API URL.", 400);
   const url = new URL(input.baseUrl);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new RuntimeFault("discovery_url", "The API URL isn't valid.", 400);
+  if (isBlockedBaseUrl(url.toString())) throw new RuntimeFault("provider_blocked", "Anthropic / Claude providers are not supported in Jarvy.", 403);
   const key = input.key;
   let path = url.pathname.replace(/\/+$/, "");
   if (!path.endsWith("/models")) {
@@ -39,8 +41,10 @@ export async function discoverModels(input: { api: string; baseUrl: string; key:
       const item = raw as Record<string, unknown>;
       const id = String(item.id ?? item.name ?? "").replace(/^models\//, "");
       if (!id) continue;
+      const displayName = String(item.display_name ?? item.displayName ?? item.name ?? id);
+      if (isBlockedModel(id, displayName)) continue;
       const positive = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : null;
-      models.set(id, { id, name: String(item.display_name ?? item.displayName ?? item.name ?? id),
+      models.set(id, { id, name: displayName,
         reasoning: item.reasoning === true, input: Array.isArray(item.input) && item.input.includes("image") ? ["text", "image"] : ["text"],
         contextWindow: positive(item.context_window ?? item.context_length ?? item.inputTokenLimit),
         maxTokens: positive(item.max_output_tokens ?? item.max_tokens ?? item.outputTokenLimit), thinkingFormat: "", thinkingLevelMap: {}, compat: {}, cost: null });

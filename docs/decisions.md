@@ -1138,4 +1138,17 @@ Why: owners can tear down or prune providers in one step without leaving running
 
 Consequences: no database schema change and no new dependencies; `connection_in_use` is removed from `contract/errors.ts` and i18n dictionaries.
 
+## A120 Remove Anthropic built-in sign-in and enforce global Claude model blocklist
+
+Jarvy adopts a product policy excluding Anthropic built-in provider logins and blocking Claude models across every provider path while preserving protocol compatibility for non-Claude providers.
+
+- **Single policy module (`server/shared/model-policy.ts`)**: defines `isBlockedProvider`, `isBlockedBaseUrl`, `isBlockedModel`, and `isBlockedConnection` covering Anthropic provider IDs, `*.anthropic.com` endpoints, and Claude/Anthropic-namespaced model IDs or display names. The `anthropic-messages` wire protocol itself is not blocked so non-Claude providers (MiniMax, Fireworks, Kimi Coding, and compatible gateways) continue working normally.
+- **Removal of Anthropic built-in provider & quota (`infra/pi/providers.ts`, `infra/pi/catalog.ts`, `infra/pi/quota/index.ts`, `contract/models.ts`, `web/provider-logos/`)**: filters `anthropic` out of built-in providers, removes Anthropic OAuth/API-key quota checks (`infra/pi/quota/anthropic.ts`) and brand asset (`anthropic.svg`), and strips Claude entries from aggregator catalogs (OpenRouter, GitHub Copilot, Amazon Bedrock, Cloudflare/Vercel AI Gateway, OpenCode, Radius) and CLI model listings.
+- **Full-stack enforcement (`infra/storage/model-connection-repository.ts`, `infra/storage/bot-repository.ts`, `infra/models/discovery.ts`, `infra/pi/auth.ts`, `infra/pi/model.ts`, `service/models/service.ts`, `service/bot/model.ts`)**: rejects creating/updating blocked providers or `*.anthropic.com` base URLs, saving/discovering/autoconfiguring Claude models, starting OAuth login on legacy Anthropic connections, selecting blocked models for Bots, or installing/running legacy blocked models at runtime (`provider_blocked` / `model_blocked`), while keeping deletion enabled so upgraded databases can remove legacy entries cleanly.
+
+Why: centralizing the predicate in `server/shared` guarantees consistent enforcement across catalog listing, custom API configuration, and runtime execution without duplicating rules or breaking unrelated providers that speak the Anthropic Messages wire protocol.
+
+Consequences: no database schema change and no new dependencies; adds `provider_blocked` and `model_blocked` to `contract/errors.ts` and i18n dictionaries; documented in `README.md` and `README.zh-CN.md`.
+
+
 

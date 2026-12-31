@@ -3,6 +3,7 @@ import type { Api, Model, OpenAICompletionsCompat, Provider } from "@earendil-wo
 import { createRuntime, ownProvider, runtimeProviderOverride } from "./providers.js";
 import type { ModelCatalog } from "./catalog.js";
 import type { ConfiguredModel, ModelConnection } from "../../../contract/models.js";
+import { isBlockedBaseUrl, isBlockedConnection, isBlockedModel, isBlockedProvider } from "../../shared/model-policy.js";
 import { RuntimeFault } from "../../shared/runtime.js";
 
 const FORMATS = new Set(["openai", "openrouter", "deepseek", "together", "baseten", "zai", "qwen", "chat-template", "qwen-chat-template", "string-thinking", "ant-ling"]);
@@ -11,6 +12,8 @@ const FORMATS = new Set(["openai", "openrouter", "deepseek", "together", "basete
  * protocol: pi.dev's newer one if `catalog` has it, else the one Pi bundles (A49, A62). Compat is never saved from the
  * catalog, so a newer entry reaches models already saved. */
 export function installModel(runtime: ModelRuntime, connection: ModelConnection, configured: ConfiguredModel, headers: Record<string, string> = {}, catalog?: ModelCatalog): Model<Api> {
+  if (isBlockedConnection(connection)) throw new RuntimeFault("provider_blocked", "Anthropic / Claude providers are not supported in Jarvy.", 403);
+  if (isBlockedModel(configured.id, configured.name) || isBlockedBaseUrl(configured.baseUrl ?? "")) throw new RuntimeFault("model_blocked", "Claude models are blocked in Jarvy.", 403);
   const api = (configured.api || connection.api) as Api;
   const bundled = runtime.getModel(connection.providerName, configured.id);
   const listed = catalog?.overlay(connection.providerName, bundled ? [bundled] : []).find(model => model.id === configured.id);
@@ -47,6 +50,7 @@ export function installModel(runtime: ModelRuntime, connection: ModelConnection,
  * model catalog's newer entries too (A49); one of Jarvy's own providers lists the signed-in account's models, or its
  * built-in ones when they can't be fetched (A91). */
 export async function modelCatalog(credentials: import("@earendil-works/pi-ai").CredentialStore, providerName: string, catalog: ModelCatalog): Promise<ConfiguredModel[]> {
+  if (isBlockedProvider(providerName)) return [];
   const runtime = await createRuntime({ credentials, modelsPath: null, allowModelNetwork: false, refreshOnCreate: false });
   // Not signed in yet (a connection is made as its sign-in starts): the built-in list, with nothing to fetch.
   if (ownProvider(providerName) && (await credentials.list()).length) {
