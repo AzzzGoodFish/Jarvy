@@ -52,7 +52,7 @@ export interface QuotaWindow {
   kind: "hours" | "day" | "week" | "month" | "credits" | "pool";
   /** The window's length, for `hours`. */
   hours?: number;
-  /** The provider's name for the limit or the pool, such as "Claude" or "Premium requests"; not translated. */
+  /** The provider's name for the limit or the pool, such as "Premium requests"; not translated. */
   name?: string;
   remaining: number;
   /** Counted limits: what is left of how much, in requests or US dollars. */
@@ -74,4 +74,4 @@ export interface ConnectionQuota {
 }
 /** The subscription providers a connection's page shows usage for (A94): the ones Jarvy checks, and `openai`, whose
  * replies may carry it and which otherwise links its own page. */
-export const QUOTA_PROVIDERS: readonly string[] = ["kimi-coding", "openai-codex", "github-copilot", "openrouter", "anthropic", "openai", "antigravity-cli"];
+export const QUOTA_PROVIDERS: readonly string[] = ["kimi-coding", "openai-codex", "github-copilot", "openrouter", "openai", "antigravity-cli"];

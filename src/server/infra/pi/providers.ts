@@ -1,6 +1,7 @@
 import { ModelRuntime, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
 import type { Api, Model, Provider } from "@earendil-works/pi-ai";
 import { builtinProviders, googleAiUltraProvider } from "@earendil-works/pi-ai/providers/all";
+import { isBlockedModel, isBlockedProvider } from "../../shared/model-policy.js";
 import { configureHttp } from "./http.js";
 
 const GOOGLE_AI_ULTRA_ID = "google-ai-ultra";
@@ -32,11 +33,15 @@ const OWN: Record<string, (models?: readonly Model<Api>[]) => Provider> = {};
 type Price = (id: string, listed: (provider: string, id: string) => Model<Api>["cost"] | undefined) => Model<Api>["cost"] | undefined;
 const PRICES: Record<string, Price> = {};
 
-/** Pi's built-in providers including `google-ai-ultra`, which `ModelRuntime.create` registers alongside `builtinProviders()`. */
+/** Pi's built-in providers including `google-ai-ultra`, filtered by the model blocklist (A120). */
 export const piBuiltinProviders = (): Provider[] => [
   ...builtinProviders(),
   googleAiUltraProvider(googleAiUltraClientOverride() ?? { clientId: "", clientSecret: "" }),
-];
+].filter(provider => !isBlockedProvider(provider.id))
+  .map(provider => {
+    const models = provider.getModels().filter(model => !isBlockedModel(model.id, model.name));
+    return { ...provider, getModels: () => models };
+  });
 /** One of Jarvy's own providers, listing `models` instead of its own when given; undefined for Pi's. */
 export const ownProvider = (id: string, models?: readonly Model<Api>[]): Provider | undefined => OWN[id]?.(models);
 /** A native runtime provider override (e.g. env-configured OAuth client) that must be kept when registering models. */

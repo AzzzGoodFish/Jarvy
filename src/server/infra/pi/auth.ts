@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AuthPrompt } from "@earendil-works/pi-ai";
 import type { Store } from "../storage/store.js";
 import type { CredentialCoordinator } from "../credentials/coordinator.js";
+import { isBlockedConnection } from "../../shared/model-policy.js";
 import { RuntimeFault } from "../../shared/runtime.js";
 import { ConnectionCredentials } from "./credentials.js";
 import { createRuntime } from "./providers.js";
@@ -27,6 +28,7 @@ export class CredentialLogins {
   }
   start(id: string): LoginState {
     const connection = this.connection(id);
+    if (isBlockedConnection(connection)) throw new RuntimeFault("provider_blocked", "Anthropic / Claude providers are not supported in Jarvy.", 403);
     if (connection.authType === "cli") throw new RuntimeFault("runtime_failed", "CLI providers authenticate via the host CLI rather than OAuth login.", 400);
     const authType = connection.authType;
     if (this.flows.get(id)?.state.phase === "running") return this.status(id);

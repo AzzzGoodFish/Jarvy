@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ConfiguredModel, ModelConnection } from "../../../contract/models.js";
 import { ConflictError, ValidationError } from "../../shared/errors.js";
 import { CLI_APIS, cliProviderById } from "../../shared/cli-providers.js";
+import { isBlockedBaseUrl, isBlockedConnection, isBlockedModel, isBlockedProvider } from "../../shared/model-policy.js";
 import { modelApis } from "../pi/catalog.js";
 import type { CredentialRepository } from "./credential-repository.js";
 import { optionalText, requireText } from "./text.js";
@@ -80,6 +81,7 @@ export class ModelConnectionRepository {
   create(input: Record<string, unknown>): ModelConnection {
     const providerName = requireText(input.providerName, "Provider name", 80).toLowerCase();
     if (!/^[a-z0-9][a-z0-9._-]*$/.test(providerName)) throw new ValidationError("Invalid provider name");
+    if (isBlockedProvider(providerName)) throw new ValidationError("Anthropic / Claude providers are not supported in Jarvy.", "provider_blocked");
     const displayName = requireText(input.displayName, "Connection name", 100);
     const kind = input.kind === "builtin" ? "builtin" : "custom";
     const authType = input.authType === "oauth" ? "oauth" : input.authType === "cli" ? "cli" : "api_key";
@@ -91,6 +93,7 @@ export class ModelConnectionRepository {
       : requireText(input.api, "API", 80);
     if (!MODEL_APIS.has(api)) throw new ValidationError("Unsupported API protocol");
     const baseUrl = input.baseUrl === undefined ? "" : modelUrl(optionalText(input.baseUrl, "Base URL", 2048));
+    if (isBlockedBaseUrl(baseUrl)) throw new ValidationError("Anthropic / Claude providers are not supported in Jarvy.", "provider_blocked");
     const key = input.apiKey === undefined ? null : requireText(input.apiKey, "API Key", 8192);
     if (key && authType !== "api_key") throw new ValidationError("Invalid credential type");
     const id = randomUUID(), now = Date.now();
@@ -110,9 +113,11 @@ export class ModelConnectionRepository {
     if (!current) return null;
     const providerName = current.kind === "custom" && input.providerName !== undefined ? requireText(input.providerName, "Provider name", 80).toLowerCase() : current.providerName;
     if (!/^[a-z0-9][a-z0-9._-]*$/.test(providerName)) throw new ValidationError("Invalid provider name");
+    if (isBlockedProvider(providerName)) throw new ValidationError("Anthropic / Claude providers are not supported in Jarvy.", "provider_blocked");
     if (current.kind === "custom") this.checkCustomName(providerName, id);
     const name = requireText(input.displayName, "Connection name", 100);
     const baseUrl = modelUrl(optionalText(input.baseUrl, "Base URL", 2048));
+    if (isBlockedBaseUrl(baseUrl)) throw new ValidationError("Anthropic / Claude providers are not supported in Jarvy.", "provider_blocked");
     const api = requireText(input.api, "API", 80);
     if (!MODEL_APIS.has(api)) throw new ValidationError("Unsupported API protocol");
     this.db.prepare("UPDATE provider_connections SET display_name=?,base_url=?,api=?,updated_at=?,provider_name=? WHERE id=?")
@@ -133,6 +138,7 @@ export class ModelConnectionRepository {
   saveCredential(id: string, input: Record<string, unknown>): ModelConnection | null {
     const connection = this.get(id);
     if (!connection) return null;
+    if (input.remove !== true && isBlockedConnection(connection)) throw new ValidationError("Anthropic / Claude providers are not supported in Jarvy.", "provider_blocked");
     if (connection.authType === "cli") throw new ValidationError("CLI providers use the host CLI's own login");
     if (connection.authType !== "api_key") throw new ValidationError("Invalid credential type; use OAuth login");
     if (input.remove === true) this.db.prepare("DELETE FROM provider_credentials WHERE connection_id=?").run(id);
@@ -150,8 +156,11 @@ export class ModelConnectionRepository {
     return row ? JSON.parse(row.config_json).headers ?? {} : {};
   }
   saveModel(id: string, raw: unknown, originalId?: string): ModelConnection | null {
-    if (!this.get(id)) return null;
+    const connection = this.get(id);
+    if (!connection) return null;
+    if (isBlockedConnection(connection)) throw new ValidationError("Anthropic / Claude providers are not supported in Jarvy.", "provider_blocked");
     const model = normalizeModel(raw), now = Date.now();
+    if (isBlockedModel(model.id, model.name) || isBlockedBaseUrl(model.baseUrl ?? "")) throw new ValidationError("Claude models are blocked in Jarvy.", "model_blocked");
     const headers = new Headers(this.headers(id, originalId ?? model.id));
     const updates = (raw as Record<string, unknown>).headerUpdates;
     if (updates !== undefined) {

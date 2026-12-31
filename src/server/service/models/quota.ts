@@ -22,7 +22,7 @@ export class ConnectionQuotas {
   constructor(private readonly store: Store, private readonly credentials: CredentialCoordinator) {}
 
   /** The connection's limits: checked again when older than five minutes, or now with `refresh`. A provider whose
-   * check is limited hard (Anthropic) is checked only with `refresh`; its replies keep it current meanwhile. */
+   * check is rate-limited is checked only with `refresh`; its replies keep it current meanwhile. */
   async get(id: string, refresh = false): Promise<ConnectionQuota> {
     const connection = this.store.connections.get(id);
     if (!connection) throw new RuntimeFault("connection_missing", "Connection not found", 404);

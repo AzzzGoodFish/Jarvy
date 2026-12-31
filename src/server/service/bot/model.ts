@@ -1,6 +1,7 @@
 import type { Store } from "../../infra/storage/store.js";
 import type { ConfiguredModel } from "../../../contract/models.js";
 import { backendKindForConnection } from "../../shared/cli-providers.js";
+import { isBlockedBaseUrl, isBlockedConnection, isBlockedModel } from "../../shared/model-policy.js";
 import { RuntimeFault, type ModelSelection } from "../../shared/runtime.js";
 import type { Model as ModelPort, PreparedModel } from "./contracts.js";
 
@@ -10,6 +11,9 @@ export class Model implements ModelPort {
     const bot = this.store.bots.get(this.botId)!;
     if (!bot.connectionId || !bot.modelId) throw new RuntimeFault("model_required", "Pick a model for the Bot first.", 422);
     const connection = this.store.connections.get(bot.connectionId);
+    if (connection && isBlockedConnection(connection)) throw new RuntimeFault("provider_blocked", "Anthropic / Claude providers are not supported in Jarvy.", 403);
+    const configured = connection?.models.find(m => m.id === bot.modelId);
+    if (isBlockedModel(bot.modelId, configured?.name) || isBlockedBaseUrl(configured?.baseUrl ?? "")) throw new RuntimeFault("model_blocked", "Claude models are blocked in Jarvy.", 403);
     return {
       selection: { connectionId: bot.connectionId, modelId: bot.modelId, thinkingLevel: bot.thinkingLevel },
       credentialRef: bot.connectionId,

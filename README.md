@@ -56,6 +56,8 @@ jarvy server start                     # start control plane (http://127.0.0.1:8
 
 Open `http://127.0.0.1:8080`, add a model provider in **Settings**, and talk to your first Bot (**Jarvy**). To connect a compute node (`jarvy-node`) or a lightweight machine without Node (`jarvy-agent`), open **Environments → Add** and copy the one-line join command served directly by your Jarvy server.
 
+> **Model policy:** Jarvy does not include Anthropic built-in sign-in (subscription or API key) and blocks Claude models across built-in catalogs, aggregators, CLI backends, and custom APIs. The `Anthropic · Messages` wire protocol remains available for non-Claude providers and compatible gateways (such as MiniMax, Fireworks, or Kimi).
+
 <details>
 <summary><b>CLI Commands & Options</b></summary>
 

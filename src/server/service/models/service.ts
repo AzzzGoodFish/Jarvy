@@ -1,6 +1,7 @@
 import type { Store } from "../../infra/storage/store.js";
 import type { BotModelGroup, CliBackendStatus, ConfiguredModel, ModelConnection, ModelResetPlan } from "../../../contract/models.js";
 import { cliProviderOptions } from "../../shared/cli-providers.js";
+import { isBlockedBaseUrl, isBlockedConnection, isBlockedModel, isBlockedProvider } from "../../shared/model-policy.js";
 import { RuntimeFault } from "../../shared/runtime.js";
 import type { CredentialCoordinator } from "../../infra/credentials/coordinator.js";
 import { cliDriverById } from "../../infra/cli/registry.js";
@@ -79,8 +80,9 @@ export class ModelService {
     const inflight = !refresh ? this.cliModelsInflight.get(provider) : undefined;
     if (inflight) return inflight;
     const task = driver.listModels(signal).then(models => {
-      this.cliModelsCache.set(provider, { value: models, expiresAt: Date.now() + CLI_PROBE_TTL_MS });
-      return models;
+      const allowed = models.filter(model => !isBlockedModel(model.id, model.name));
+      this.cliModelsCache.set(provider, { value: allowed, expiresAt: Date.now() + CLI_PROBE_TTL_MS });
+      return allowed;
     }).finally(() => {
       if (this.cliModelsInflight.get(provider) === task) this.cliModelsInflight.delete(provider);
     });
@@ -88,12 +90,14 @@ export class ModelService {
     return task;
   }
   async builtinModels(provider: string, signal?: AbortSignal, refresh = false) {
+    if (isBlockedProvider(provider)) return [];
     if (cliDriverById(provider)) return this.cachedCliModels(provider, signal, refresh);
     if (refresh) await this.models.check();
     return providerModels(this.models.providers(), provider);
   }
   async catalog(id: string, signal?: AbortSignal, refresh = false) {
     const connection = this.required(this.store.connections.get(id));
+    if (isBlockedConnection(connection)) return [];
     if (connection.authType === "cli") return this.cachedCliModels(connection.providerName, signal, refresh);
     if (refresh) await this.models.check();
     const credentials = new ConnectionCredentials(this.store.credentials, this.credentials, this.store.account.userMemberId(), id, connection.providerName);
@@ -140,6 +144,7 @@ export class ModelService {
   }
   private async resetting(id: string) {
     const connection = this.required(this.store.connections.get(id));
+    if (isBlockedConnection(connection)) throw new RuntimeFault("provider_blocked", "Anthropic / Claude providers are not supported in Jarvy.", 403);
     if (connection.kind !== "builtin") throw new RuntimeFault("reset_custom", "A custom connection has no catalog to reset to.", 400);
     if (connection.authType !== "cli") await this.models.check();
     const defaults = new Map((await this.catalog(id)).map(model => [model.id, model] as [string, ConfiguredModel]));
@@ -167,20 +172,27 @@ export class ModelService {
     const text = (value: unknown) => typeof value === "string" && value.trim() && value.length <= 200 ? value.trim() : null;
     const modelId = text(input.modelId), api = text(input.api);
     if (!modelId || !api) throw new RuntimeFault("autoconfig_model", "Enter the model ID.", 400);
+    if (isBlockedModel(modelId)) throw new RuntimeFault("model_blocked", "Claude models are blocked in Jarvy.", 403);
     let choice: { provider: string; modelId: string } | undefined;
     if (input.choice !== undefined) {
       const raw = input.choice as Record<string, unknown> | null;
       const provider = text(raw?.provider), chosen = text(raw?.modelId);
       if (!provider || !chosen) throw new RuntimeFault("autoconfig_source", "The setup source isn't valid.", 400);
+      if (isBlockedProvider(provider) || isBlockedModel(chosen)) throw new RuntimeFault("model_blocked", "Claude models are blocked in Jarvy.", 403);
       choice = { provider, modelId: chosen };
     }
     return autoconfigure(this.models.piProviders(), modelId, api, choice);
   }
   options(): BotModelGroup[] {
-    return this.list().filter(connection => connection.models.length).map(connection => ({
-      id: connection.id, name: connection.displayName,
-      models: connection.models.map(model => ({ id: model.id, name: model.name, thinking: thinkingOptions(model), thinkingLevelMap: model.thinkingLevelMap })),
-    }));
+    return this.list()
+      .filter(connection => !isBlockedConnection(connection))
+      .map(connection => ({
+        id: connection.id, name: connection.displayName,
+        models: connection.models
+          .filter(model => !isBlockedModel(model.id, model.name) && !isBlockedBaseUrl(model.baseUrl ?? ""))
+          .map(model => ({ id: model.id, name: model.name, thinking: thinkingOptions(model), thinkingLevelMap: model.thinkingLevelMap })),
+      }))
+      .filter(group => group.models.length > 0);
   }
   loginStatus(id: string) { return this.logins.status(id); }
   startLogin(id: string) { this.quotas.forget(id); return this.logins.start(id); }

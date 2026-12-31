@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import type { Api, Model, Provider } from "@earendil-works/pi-ai";
 import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/all";
 import { allProviders, ownProviders, piBuiltinProviders, priceOwn } from "./providers.js";
+import { isBlockedModel, isBlockedProvider } from "../../shared/model-policy.js";
 import type { ProviderOption } from "../../../contract/models.js";
 
 /** pi.dev's model catalog: every provider's chat models, the same entries Pi bundles. */
@@ -55,9 +56,11 @@ export class ModelCatalog {
    * Jarvy's own providers' models takes its price from Pi's providers here (A91). Opening a connection also checks
    * pi.dev when that is due (A62). */
   overlay<T extends Model<Api>>(providerId: string, models: readonly T[]): T[] {
+    if (isBlockedProvider(providerId)) return [];
     this.refresh();
-    if (own.has(providerId)) return models.map(model => priceOwn(providerId, model, this.listed));
-    return merge(models, this.entries(providerId) as T[]);
+    const allowed = models.filter(model => !isBlockedModel(model.id, model.name));
+    if (own.has(providerId)) return allowed.map(model => priceOwn(providerId, model, this.listed));
+    return merge(allowed, this.entries(providerId) as T[]);
   }
   /** Checks pi.dev now, whenever it was last checked, and waits for it (resetting a connection to the catalog, A62).
    * Offline, or when pi.dev can't be reached, the kept and bundled entries stay. */
@@ -121,11 +124,13 @@ export class ModelCatalog {
     (this.overlaid ?? piBuiltinProviders()).find(provider => provider.id === providerId && !own.has(provider.id))?.getModels().find(model => model.id === modelId)?.cost;
   private entries(providerId: string): Model<Api>[] {
     const kept = this.kept, generatedAt = getBuiltinModelDataGeneratedAt();
-    if (!kept || own.has(providerId) || (generatedAt !== undefined && kept.lastModified <= generatedAt)) return [];
+    if (!kept || own.has(providerId) || isBlockedProvider(providerId) || (generatedAt !== undefined && kept.lastModified <= generatedAt)) return [];
     const models = kept.models[providerId];
     if (!models || typeof models !== "object") return [];
     return Object.values(models).filter(model => typeof model?.id === "string" && typeof model.api === "string" && modelApis.has(model.api as Api)
-      && (model.type === undefined || model.type === "chat")).map(model => ({ ...model, provider: providerId }) as unknown as Model<Api>);
+      && (model.type === undefined || model.type === "chat")
+      && !isBlockedModel(model.id, typeof model.name === "string" ? model.name : undefined))
+      .map(model => ({ ...model, provider: providerId }) as unknown as Model<Api>);
   }
   private async read(): Promise<Kept | undefined> {
     try {
@@ -152,7 +157,7 @@ function merge<T extends { id: string }>(models: readonly T[], newer: readonly T
 }
 
 export function providerCatalog(providers: readonly Provider[]): ProviderOption[] {
-  return providers.flatMap(provider => {
+  return providers.filter(provider => !isBlockedProvider(provider.id)).flatMap(provider => {
     const models = provider.getModels();
     // This is a chat-model selector. Keep empty dynamic catalogs, not image/classifier-only providers.
     if (!models.length && provider.getAllModels?.().length) return [];

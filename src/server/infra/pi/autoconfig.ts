@@ -9,7 +9,7 @@ interface Row { provider: string; model: Model<Api>; official: number; }
 
 // Model-name prefix → vendor provider words. Extend when a new vendor family appears in Pi.
 const VENDORS: [RegExp, string[]][] = [
-  [/^glm/i, ["zai"]], [/^deepseek/i, ["deepseek"]], [/^claude/i, ["anthropic"]], [/^(gpt|o[134](-|$)|codex)/i, ["openai"]],
+  [/^glm/i, ["zai"]], [/^deepseek/i, ["deepseek"]], [/^(gpt|o[134](-|$)|codex)/i, ["openai"]],
   [/^kimi/i, ["kimi", "moonshot"]], [/^qwen/i, ["qwen"]], [/^gemini|^gemma/i, ["google"]], [/^grok/i, ["xai"]],
   [/^(mistral|mixtral|codestral|devstral|magistral)/i, ["mistral"]], [/llama/i, ["meta"]], [/^minimax/i, ["minimax"]], [/^mimo/i, ["xiaomi"]],
 ];

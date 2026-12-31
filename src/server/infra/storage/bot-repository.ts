@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { type Bot } from "../../shared/models.js";
 import { BOT_COLORS, type BotColor } from "../../../contract/models.js";
 import { ConflictError, ValidationError } from "../../shared/errors.js";
+import { isBlockedBaseUrl, isBlockedConnection, isBlockedModel } from "../../shared/model-policy.js";
 import type { ModelSelection } from "../../shared/runtime.js";
 import { THINKING_LEVELS, type ModelConnectionRepository } from "./model-connection-repository.js";
 import type { InboxRepository } from "./inbox-repository.js";
@@ -92,8 +93,12 @@ export class BotRepository {
     const modelId = requireText(input.modelId, "Model ID", 200);
     const thinkingLevel = input.thinkingLevel === undefined ? bot.thinkingLevel : requireText(input.thinkingLevel, "Thinking level", 24);
     if (thinkingLevel !== "auto" && !THINKING_LEVELS.has(thinkingLevel)) throw new ValidationError("Invalid thinking level");
-    if (!this.connections.get(connectionId) || !this.db.prepare("SELECT 1 FROM connection_models WHERE connection_id=? AND model_id=?").get(connectionId, modelId))
+    const connection = this.connections.get(connectionId);
+    const configured = connection?.models.find(model => model.id === modelId);
+    if (!connection || !configured)
       throw new ConflictError("Model not found in this connection");
+    if (isBlockedConnection(connection)) throw new ValidationError("Anthropic / Claude providers are not supported in Jarvy.", "provider_blocked");
+    if (isBlockedModel(modelId, configured.name) || isBlockedBaseUrl(configured.baseUrl ?? "")) throw new ValidationError("Claude models are blocked in Jarvy.", "model_blocked");
     return { connectionId, modelId, thinkingLevel };
   }
   setColor(id: string, color: unknown): Bot | null {

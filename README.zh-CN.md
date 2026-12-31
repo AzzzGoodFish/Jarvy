@@ -56,6 +56,8 @@ jarvy server start                     # 后台启动控制面（http://127.0.0.
 
 打开 `http://127.0.0.1:8080`，在 **设置** 中添加模型服务商，即可和第一个 Bot（**Jarvy**）开始对话。如需接入算力节点（`jarvy-node`）或无 Node 远程主机（`jarvy-agent`），在 **环境 → 添加** 复制服务端签发的一键配对命令即可。
 
+> **模型支持说明：** Jarvy 已移除 Anthropic 官方接入（含订阅登录与 API Key），并将 Claude 相关模型列入全局黑名单（涵盖内置目录、聚合平台、CLI 后端及自定义 API）。`Anthropic · Messages` 协议格式仍保留，供 MiniMax、Fireworks、Kimi 等非 Claude 模型及兼容网关使用。
+
 <details>
 <summary><b>CLI 命令与常用选项</b></summary>
 
